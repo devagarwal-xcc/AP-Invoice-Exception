@@ -1,0 +1,210 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg-canvas: #fafafb;
+  --bg-sidebar: #f5f5f7;
+  --bg-surface: #ffffff;
+  --bg-subtle: #f1f2f6;
+  --border: #e6e7ec;
+  --border-strong: #d6d8e0;
+  --text-primary: #0e0f14;
+  --text-body: #3a3d4a;
+  --text-muted: #6b6f80;
+  --text-label: #8a8e9e;
+  --primary: #2f5bea;
+  --primary-hover: #2449c9;
+  --primary-soft: #eef2ff;
+  --primary-soft-border: #c9d5fb;
+  --avatar: #2f5bea;
+  --glow-blue: #c7d2fe;
+  --glow-lavender: #ddd6fe;
+  --glow-peach: #fcd9d3;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  background: var(--bg-canvas);
+  color: var(--text-body);
+  font-family: Inter, system-ui, sans-serif;
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+  min-width: 1240px;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  font-family: Raleway, Inter, sans-serif;
+  color: var(--text-primary);
+  letter-spacing: -0.01em;
+}
+
+*:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(47, 91, 234, 0.35);
+}
+
+@layer components {
+  .mono-label {
+    @apply font-mono text-[11px] uppercase tracking-[0.12em] text-label;
+  }
+  .card {
+    @apply rounded-card border border-line bg-surface shadow-card;
+  }
+  .input {
+    @apply h-9 w-full rounded-ctl border border-line-strong bg-surface px-3 text-[13.5px] text-ink placeholder:text-muted transition-shadow duration-150 focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/35;
+  }
+  .chip-mono {
+    @apply inline-flex items-center rounded-full border border-primary-soft-border bg-primary-soft px-2 py-0.5 font-mono text-[11px] text-primary;
+  }
+  .th {
+    @apply bg-subtle px-3 py-2.5 text-left font-mono text-[10.5px] font-medium uppercase tracking-[0.1em] text-label;
+  }
+  .td {
+    @apply border-t border-line px-3 py-3 text-[13.5px];
+  }
+}
+
+/* Signature background */
+.glow-wrap {
+  position: relative;
+  isolation: isolate;
+}
+.glow-blob {
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(80px);
+  z-index: -1;
+  pointer-events: none;
+}
+.dot-grid {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image: radial-gradient(#e3e5ec 1px, transparent 1px);
+  background-size: 24px 24px;
+  -webkit-mask-image: radial-gradient(ellipse at center, black 30%, transparent 75%);
+  mask-image: radial-gradient(ellipse at center, black 30%, transparent 75%);
+}
+
+/* Motion */
+@keyframes slideIn {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes slideUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes drawerIn {
+  from {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+@keyframes shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+@keyframes pulseRing {
+  0% {
+    box-shadow: 0 0 0 0 rgba(47, 91, 234, 0.45);
+  }
+  70% {
+    box-shadow: 0 0 0 8px rgba(47, 91, 234, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(47, 91, 234, 0);
+  }
+}
+@keyframes highlightFlash {
+  0% {
+    background-color: #eef2ff;
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+.anim-slide-in {
+  animation: slideIn 260ms ease both;
+}
+.anim-slide-up {
+  animation: slideUp 220ms ease both;
+}
+.anim-fade-in {
+  animation: fadeIn 180ms ease both;
+}
+.anim-drawer-in {
+  animation: drawerIn 220ms ease both;
+}
+.anim-flash {
+  animation: highlightFlash 1600ms ease both;
+}
+.shimmer {
+  background: linear-gradient(90deg, rgba(238, 242, 255, 0.2) 0%, rgba(199, 210, 254, 0.75) 50%, rgba(238, 242, 255, 0.2) 100%);
+  background-size: 200% 100%;
+  animation: shimmer 1.2s linear infinite;
+}
+.pulse-ring {
+  animation: pulseRing 1.6s ease-out infinite;
+}
+
+/* Paper invoice */
+.paper {
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.06), 0 8px 24px rgba(16, 24, 40, 0.08);
+}
+
+/* Scrollbars */
+.thin-scroll::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.thin-scroll::-webkit-scrollbar-thumb {
+  background: #dcdee6;
+  border-radius: 8px;
+}
+.thin-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* Recharts focus outline off */
+.recharts-wrapper *:focus {
+  outline: none;
+}
