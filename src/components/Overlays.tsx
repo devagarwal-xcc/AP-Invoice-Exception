@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { ArrowRight, Bot, Check, CheckCircle2, Copy, Info, AlertTriangle, PlayCircle, ShieldAlert, Sparkles, X, XCircle, Loader2, PackageCheck, BadgeEuro } from 'lucide-react';
 import { useStore } from '../store/store';
+import { runFlow, type FlowId } from '../demo/autoRun';
 import { navigate } from '../router';
 import { Button, Drawer, MonoLabel, cx } from './ui';
 import type { Toast } from '../types';
@@ -162,6 +163,7 @@ export function DemoGuide({ open, onClose }: { open: boolean; onClose: () => voi
       title: 'Price variance',
       desc: 'INV-2207, Acme Fasteners: M8 hex bolts at €4.20 vs PO €4.00 (+5%). Edit the drafted query, send it, then simulate the supplier reply.',
       steps: 'Edit email → Approve & Send → Communications → Simulate reply → credit note CN-0912 → Resolved.',
+      auto: 'F2' as FlowId,
       cta: 'Go to',
       run: () => {
         navigate('/invoice/INV-2207');
@@ -174,6 +176,7 @@ export function DemoGuide({ open, onClose }: { open: boolean; onClose: () => voi
       title: 'Missing GRN',
       desc: 'INV-2209, Nordic Office Supplies ($1,860.00) has no goods receipt. The agent drafts a delivery confirmation request to Sophie Martin.',
       steps: 'Approve & Send → Communications → Simulate reply, or switch to Sophie and click Confirm delivery → GRN-5530 posted → Matched.',
+      auto: 'F3' as FlowId,
       cta: 'Go to',
       run: () => {
         if (role === 'requester') setRole('clerk');
@@ -200,6 +203,7 @@ export function DemoGuide({ open, onClose }: { open: boolean; onClose: () => voi
       title: 'Duplicate',
       desc: 'INV-2210, Vertex Logistics, matches INV-2198: same vendor, same $4,575.00, same invoice date. The agent has put it on hold.',
       steps: 'Review the side-by-side comparison → Confirm duplicate → Rejected → Duplicates prevented +1.',
+      auto: 'F4' as FlowId,
       cta: 'Go to',
       run: () => {
         navigate('/invoice/INV-2210');
@@ -212,7 +216,8 @@ export function DemoGuide({ open, onClose }: { open: boolean; onClose: () => voi
       title: 'High-value escalation',
       desc: 'INV-2215, Helios Industrial Supply, $12,000.00 with a +3.2% variance. It is over the $5,000 threshold, so the agent escalates it to the manager.',
       steps: 'As Priya: “Requires manager approval” → switch to Daniel → Queue shows it pinned → Approve.',
-      cta: role === 'manager' ? 'Go to' : 'Go to (as Priya)',
+      auto: 'F5' as FlowId,
+      cta: 'Go to',
       run: () => {
         navigate('/queue');
         onClose();
@@ -228,7 +233,7 @@ export function DemoGuide({ open, onClose }: { open: boolean; onClose: () => voi
   return (
     <Drawer open={open} onClose={onClose} title="Demo flows" label="Demo guide" width={480}>
       <p className="mb-4 text-[13px] leading-relaxed text-muted">
-        Five end-to-end flows are seeded and ready to run. Everything is mock data, and the agent is plain rule functions in the browser. It proposes, holds or escalates. It never pays.
+        Five end-to-end flows are seeded and ready. <b className="text-ink">Run</b> plays a flow automatically, narrating each step; <b className="text-ink">Go to</b> takes you to the starting screen so you can click through yourself. The agent proposes, holds or escalates. It never pays.
       </p>
       <div className="space-y-3">
         {flows.map((f) => (
@@ -247,10 +252,29 @@ export function DemoGuide({ open, onClose }: { open: boolean; onClose: () => voi
                 </div>
                 <p className="mt-1.5 text-[12.5px] leading-snug text-body">{f.desc}</p>
                 <p className="mt-1.5 font-mono text-[11px] leading-relaxed text-label">{f.steps}</p>
-                <div className="mt-3 flex gap-2">
-                  <Button size="sm" variant="primary" icon={<PlayCircle size={14} />} onClick={f.run}>
-                    {f.cta}
-                  </Button>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {'auto' in f && f.auto ? (
+                    <>
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        icon={<PlayCircle size={14} />}
+                        onClick={() => {
+                          onClose();
+                          void runFlow(f.auto as FlowId);
+                        }}
+                      >
+                        Run
+                      </Button>
+                      <Button size="sm" onClick={f.run}>
+                        Go to (do it yourself)
+                      </Button>
+                    </>
+                  ) : (
+                    <Button size="sm" variant="primary" icon={<PlayCircle size={14} />} onClick={f.run}>
+                      {f.cta}
+                    </Button>
+                  )}
                   {f.extra}
                 </div>
               </div>

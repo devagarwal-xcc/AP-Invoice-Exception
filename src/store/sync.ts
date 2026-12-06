@@ -15,6 +15,8 @@ const POLL_MS = 2500;
 let started = false;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let saving = false;
+/** Incremented on every local change to persisted data; guards against applying stale server data. */
+let localRev = 0;
 
 async function flushSave() {
   saveTimer = null;
@@ -40,15 +42,24 @@ function scheduleSave() {
   saveTimer = setTimeout(() => void flushSave(), SAVE_DEBOUNCE_MS);
 }
 
+function busy() {
+  const st = useStore.getState();
+  return saving || !!saveTimer || (!!st.processing && !st.processing.done) || (!!st.replyProcessing && st.replyProcessing.phase !== 'done');
+}
+
 async function poll() {
   const st = useStore.getState();
   // Don't pull remote data mid-animation or while our own edits are unsaved.
   if (!st.loaded || saving || saveTimer || (st.processing && !st.processing.done) || (st.replyProcessing && st.replyProcessing.phase !== 'done')) return;
   try {
+    const revBefore = localRev;
     const { version } = await api.getVersion();
-    if (version > useStore.getState().serverVersion && !saveTimer && !saving) {
+    if (version > useStore.getState().serverVersion && !busy() && localRev === revBefore) {
       const res = await api.getState();
-      useStore.getState().hydrate(res.data, res.version);
+      // Only apply if nothing changed locally while we were fetching; otherwise our newer edits win and get saved.
+      if (!busy() && localRev === revBefore && res.version > useStore.getState().serverVersion) {
+        useStore.getState().hydrate(res.data, res.version);
+      }
     }
     if (useStore.getState().syncStatus === 'error') useStore.setState({ syncStatus: 'idle' });
   } catch {
@@ -68,7 +79,10 @@ export async function connectBackend() {
   started = true;
   useStore.subscribe((state, prev) => {
     if (syncFlags.applyingRemote || !state.loaded) return;
-    if (PERSISTED_KEYS.some((k) => state[k] !== prev[k])) scheduleSave();
+    if (PERSISTED_KEYS.some((k) => state[k] !== prev[k])) {
+      localRev++;
+      scheduleSave();
+    }
   });
   setInterval(() => void poll(), POLL_MS);
 }

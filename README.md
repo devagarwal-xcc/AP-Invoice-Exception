@@ -72,5 +72,6 @@ scripts/      smoke.ts (store-level flow tests), render.tsx (SSR render of every
 npm run typecheck
 npm run smoke          # flows F1–F5 + rule changes against the real store
 npm run smoke:render   # renders every route for both roles
+npm run test:requirements   # checks every requirement in the PDF brief, section by section, in a real browser (needs `npm run dev`)
 BASE=http://localhost:5173/ npm run e2e   # needs `npm run dev` running and Chrome installed; resets the database before and after
 ```
