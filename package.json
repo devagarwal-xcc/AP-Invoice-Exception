@@ -26,6 +26,9 @@
     "recharts": "^3.11.3",
     "zustand": "^5.1.0"
   },
+  "overrides": {
+    "rollup": "npm:@rollup/wasm-node@^4"
+  },
   "devDependencies": {
     "@types/express": "^5.0.6",
     "@types/node": "^26.6.11",

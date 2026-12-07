@@ -12,6 +12,7 @@ import { Communications } from './pages/Communications';
 import { SettingsPage } from './pages/Settings';
 import { Reports } from './pages/Reports';
 import { RequesterInbox } from './pages/RequesterInbox';
+import { canAccess, sectionForSegment } from './permissions';
 import { connectBackend } from './store/sync';
 import { Button, Glow } from './components/ui';
 import { Loader2, ServerCrash } from 'lucide-react';
@@ -99,6 +100,8 @@ export default function App() {
 
   // Sophie (Requester) is view-only: she only ever sees her own mailbox.
   if (role === 'requester') page = <RequesterInbox />;
+  // Direct URL access: unauthorised sections fall back to the role's home page.
+  else if (!canAccess(role, sectionForSegment(first))) page = <Dashboard />;
 
   return (
     <div className="flex h-full overflow-hidden">

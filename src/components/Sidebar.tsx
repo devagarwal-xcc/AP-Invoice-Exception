@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { useStore } from '../store/store';
 import { navigate } from '../router';
 import { USERS } from '../data/people';
+import { canAccess } from '../permissions';
 import { Button, MonoLabel, Segmented, Tooltip, cx } from './ui';
 import { isOpen } from '../agent/engine';
 import type { Role } from '../types';
@@ -121,26 +122,20 @@ export function Sidebar({ path, collapsed, onToggle, onOpenGuide }: { path: stri
         {role === 'requester' ? (
         <div className="space-y-1">
           <NavItem collapsed={collapsed} icon={<Mail size={17} />} label="My requests" active onClick={() => navigate('/')} />
-          {['Dashboard', 'Invoice Inbox', 'Exception Queue', 'Reports', 'Settings'].map((l) => (
-            <NavItem key={l} collapsed={collapsed} icon={<Lock size={16} />} label={l} active={false} onClick={() => undefined} disabled tooltip="Not available in the requester view" />
-          ))}
         </div>
         ) : (
         <div className="space-y-1">
-          <NavItem collapsed={collapsed} icon={<LayoutDashboard size={17} />} label="Dashboard" active={is('/')} onClick={() => navigate('/')} />
-          <NavItem collapsed={collapsed} icon={<Inbox size={17} />} label="Invoice Inbox" active={is('/inbox')} onClick={() => navigate('/inbox')} />
-          <NavItem collapsed={collapsed} icon={<ListChecks size={17} />} label="Exception Queue" active={is('/queue')} badge={openCount} onClick={() => navigate('/queue')} />
-          <NavItem collapsed={collapsed} icon={<Mail size={17} />} label="Communications" active={is('/communications')} badge={unread} badgeTone="red" onClick={() => navigate('/communications')} />
-          <NavItem collapsed={collapsed} icon={<BarChart3 size={17} />} label="Reports" active={is('/reports')} onClick={() => navigate('/reports')} />
-          <NavItem
-            collapsed={collapsed}
-            icon={role === 'clerk' ? <Lock size={16} /> : <SettingsIcon size={17} />}
-            label="Settings"
-            active={is('/settings')}
-            onClick={() => navigate('/settings')}
-            disabled={role === 'clerk'}
-            tooltip={role === 'clerk' ? 'Manager only' : undefined}
-          />
+          {canAccess(role, 'dashboard') && <NavItem collapsed={collapsed} icon={<LayoutDashboard size={17} />} label="Dashboard" active={is('/')} onClick={() => navigate('/')} />}
+          {canAccess(role, 'inbox') && <NavItem collapsed={collapsed} icon={<Inbox size={17} />} label="Invoice Inbox" active={is('/inbox')} onClick={() => navigate('/inbox')} />}
+          {canAccess(role, 'queue') && <NavItem collapsed={collapsed} icon={<ListChecks size={17} />} label="Exception Queue" active={is('/queue')} badge={openCount} onClick={() => navigate('/queue')} />}
+          {canAccess(role, 'communications') && <NavItem collapsed={collapsed} icon={<Mail size={17} />} label="Communications" active={is('/communications')} badge={unread} badgeTone="red" onClick={() => navigate('/communications')} />}
+          {canAccess(role, 'reports') && <NavItem collapsed={collapsed} icon={<BarChart3 size={17} />} label="Reports" active={is('/reports')} onClick={() => navigate('/reports')} />}
+          {canAccess(role, 'settings') ? (
+            <NavItem collapsed={collapsed} icon={<SettingsIcon size={17} />} label="Settings" active={is('/settings')} onClick={() => navigate('/settings')} />
+          ) : (
+            // Clerk: shown locked (not clickable); direct URL access is still blocked in App.tsx.
+            <NavItem collapsed={collapsed} icon={<Lock size={16} />} label="Settings" active={false} onClick={() => undefined} disabled tooltip="Managed by manager" />
+          )}
         </div>
         )}
       </nav>

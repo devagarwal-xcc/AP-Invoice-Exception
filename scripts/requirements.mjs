@@ -101,7 +101,14 @@ await setRole('clerk');
 /* ------------------------------------------------------------------ */
 sec('§3 Layout');
 const nav = await page.evaluate(() => [...document.querySelectorAll('aside nav button')].map((b) => b.innerText.split('\n')[0].trim()));
-check(['Dashboard', 'Invoice Inbox', 'Exception Queue', 'Communications', 'Reports', 'Settings'].every((n, i) => nav[i] === n), `left sidebar: ${nav.join(', ')}`);
+check(['Dashboard', 'Invoice Inbox', 'Exception Queue', 'Communications', 'Reports', 'Settings'].every((n, i) => nav[i] === n) && nav.length === 6, `clerk sidebar (Settings locked): ${nav.join(', ')}`);
+await setRole('manager');
+const navM = await page.evaluate(() => [...document.querySelectorAll('aside nav button')].map((b) => b.innerText.split('\n')[0].trim()));
+check(['Dashboard', 'Invoice Inbox', 'Exception Queue', 'Communications', 'Reports', 'Settings'].every((n, i) => navM[i] === n) && navM.length === 6, `manager sidebar: ${navM.join(', ')}`);
+await setRole('requester');
+const navR = await page.evaluate(() => [...document.querySelectorAll('aside nav button')].map((b) => b.innerText.split('\n')[0].trim()));
+check(navR.length === 1 && navR[0] === 'My requests', `requester sidebar: ${navR.join(', ')}`);
+await setRole('clerk');
 check(await page.evaluate(() => !!document.querySelector('header input[placeholder*="Search"]')), 'top bar: search');
 check(await page.evaluate(() => !!document.querySelector('header button[aria-label="Notifications"]')), 'top bar: notifications bell');
 
@@ -181,7 +188,9 @@ check((await page.evaluate(() => location.hash)).startsWith('#/invoice/'), 'clic
 
 /* ------------------------------------------------------------------ */
 sec('S3 Exception Queue');
-await go('#/queue', 900);
+// Seeded "Processing" invoices complete in the background (16s/32s after load); wait for them so the queue is stable.
+for (let t = 0; t < 60 && (await api('/invoices')).some((i) => i.status === 'Processing'); t++) await sleep(1000);
+await go('#/queue', 1500);
 const inv = await api('/invoices');
 const now = Date.now();
 const open = inv.filter((i) => i.status === 'Exception' || i.status === 'On hold' || (i.status === 'Matched' && !i.approval));
@@ -192,7 +201,7 @@ const cards = await page.evaluate(() =>
   [...document.querySelectorAll('main .card')].filter((c) => /INV-\d{4}/.test(c.innerText)).map((c) => ({
     type: /(Price variance|Qty mismatch|Missing GRN|Missing PO|Duplicate|Ready for approval)/.test(c.innerText),
     amount: /[$€£][\d,]+\.\d{2}/.test(c.innerText),
-    age: /\b\d+[dhm] \d+[hm]\b/.test(c.innerText),
+    age: /\b\d+[dhm]( \d+[hm])?\b/.test(c.innerText), // "2d 4h", "5h 10m", or a single unit like "12m" for a just-arrived invoice
     conf: /\b(High|Med|Low)\b/.test(c.innerText),
     rec: /Recommended:/.test(c.innerText),
     why: [...c.querySelectorAll('button')].some((b) => b.innerText.trim().startsWith('Why?')),
@@ -264,7 +273,7 @@ check(after.invoice.status === 'Resolved' && after.audit.some((a) => a.action ==
 /* ------------------------------------------------------------------ */
 sec('S6 Rules & Settings (Manager only)');
 await go('#/settings', 700);
-check(await has('Settings are managed by your AP Manager'), 'Clerk sees a locked page (Manager only)');
+check(!(await has('Price tolerance (%)')), 'Clerk opening #/settings directly does not get the Settings page (redirected)');
 await setRole('manager');
 await go('#/settings', 800);
 const st = await text();
