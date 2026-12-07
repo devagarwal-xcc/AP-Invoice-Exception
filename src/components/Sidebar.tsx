@@ -10,12 +10,8 @@ import type { Role } from '../types';
 import type { Speed } from '../store/state';
 
 export function Wordmark({ collapsed }: { collapsed?: boolean }) {
-  if (collapsed) return <span className="font-display text-[17px] font-extrabold text-ink">AP</span>;
-  return (
-    <span className="whitespace-nowrap font-display text-[17px] font-extrabold tracking-[-0.01em] text-ink">
-      AP Invoice <span className="text-primary">Exception</span>
-    </span>
-  );
+  if (collapsed) return <img src="/brand/xccelera-mark.svg" alt="Xccelera AI" className="h-[22px] w-auto" />;
+  return <img src="/brand/xccelera-logo.svg" alt="Xccelera AI" className="block h-[26px] w-auto" />;
 }
 
 function NavItem({ icon, label, active, badge, badgeTone = 'blue', onClick, disabled, tooltip, collapsed }: { icon: ReactNode; label: string; active: boolean; badge?: number; badgeTone?: 'blue' | 'red'; onClick: () => void; disabled?: boolean; tooltip?: string; collapsed: boolean }) {
