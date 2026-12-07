@@ -173,7 +173,12 @@ await click('Reject & move to manual review');
 await sleep(400);
 check((await text()).includes('Manual review'), 'reject moves item to manual review');
 await go('#/settings', 600);
-check((await text()).includes('Settings are managed by your AP Manager'), 'clerk sees locked settings');
+{
+  // permissions.ts: clerk cannot open Settings; direct URL falls back to the Dashboard and the nav item is locked.
+  const t = await text();
+  const navLocked = await page.evaluate(() => [...document.querySelectorAll('aside button')].some((b) => b.innerText.trim() === 'Settings' && b.getAttribute('aria-disabled') === 'true'));
+  check(t.includes('What needs your attention') && !t.includes('Rules & Settings') && navLocked, 'clerk blocked from settings (URL falls back to Dashboard, nav locked)');
+}
 
 console.log('Requester view');
 await click('Reset demo');
