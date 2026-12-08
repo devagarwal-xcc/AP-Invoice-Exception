@@ -1,47 +1,37 @@
 {
-  "name": "ap-exception-agent",
+  "name": "ap-invoice-exception",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
+  "description": "AP Invoice Exception Agent: React frontend, FastAPI backend, legacy Express demo server, end-to-end tests",
+  "workspaces": [
+    "frontend",
+    "legacy-server",
+    "e2e"
+  ],
   "scripts": {
     "dev": "concurrently -k -n api,web -c blue,green \"npm:dev:api\" \"npm:dev:web\"",
-    "dev:api": "tsx watch --clear-screen=false server/index.ts",
-    "dev:web": "vite",
-    "build": "tsc --noEmit && tsc --noEmit -p tsconfig.server.json && vite build",
-    "start": "concurrently -k -n api,web -c blue,green \"npm:dev:api\" \"vite preview\"",
-    "preview": "vite preview",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.server.json",
-    "db:reset": "node -e \"fetch('http://localhost:4000/api/reset',{method:'POST'}).then(r=>r.json()).then(d=>console.log('re-seeded v'+d.version))\"",
-    "smoke": "tsx scripts/smoke.ts",
-    "smoke:render": "tsx scripts/render.tsx",
-    "e2e": "node scripts/e2e.mjs .",
-    "test:requirements": "node scripts/requirements.mjs"
-  },
-  "dependencies": {
-    "express": "^5.3.0",
-    "immer": "^11.2.14",
-    "lucide-react": "^1.88.0",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1",
-    "recharts": "^3.11.3",
-    "zustand": "^5.1.0"
+    "dev:api": "npm run dev -w legacy-server",
+    "dev:web": "npm run dev -w frontend",
+    "build": "npm run typecheck && npm run build -w frontend",
+    "start": "concurrently -k -n api,web -c blue,green \"npm:dev:api\" \"npm run preview -w frontend\"",
+    "typecheck": "npm run typecheck -w frontend && npm run typecheck -w legacy-server",
+    "smoke": "npm run smoke -w frontend",
+    "smoke:render": "npm run render -w frontend",
+    "test:extract": "npm run test:extract -w legacy-server",
+    "samples": "npm run samples -w legacy-server",
+    "db:reset": "npm run db:reset -w legacy-server",
+    "e2e": "npm run e2e -w e2e",
+    "test:requirements": "npm run requirements -w e2e",
+    "backend:install": "node tools/py.mjs install",
+    "backend:dev": "node tools/py.mjs dev",
+    "backend:test": "node tools/py.mjs test",
+    "backend:lint": "node tools/py.mjs lint"
   },
   "overrides": {
     "rollup": "npm:@rollup/wasm-node@^4"
   },
   "devDependencies": {
-    "@types/express": "^5.0.6",
-    "@types/node": "^26.6.11",
-    "@types/react": "^18.3.32",
-    "@types/react-dom": "^18.3.7",
-    "@vitejs/plugin-react": "^4.7.0",
-    "autoprefixer": "^10.7.1",
-    "concurrently": "^10.1.0",
-    "postcss": "^8.5.34",
-    "puppeteer-core": "^26.0.0",
-    "tailwindcss": "^3.4.19",
-    "tsx": "^4.23.15",
-    "typescript": "^7.0.2",
-    "vite": "^5.4.21"
+    "concurrently": "^10.1.0"
   }
 }

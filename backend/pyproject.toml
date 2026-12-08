@@ -1,0 +1,16 @@
+[project]
+name = "ap-invoice-exception-api"
+version = "0.2.0"
+description = "FastAPI backend for the AP Invoice Exception Agent"
+requires-python = ">=3.12"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]

@@ -1,0 +1,14 @@
+{
+  "name": "e2e",
+  "private": true,
+  "version": "0.2.0",
+  "type": "module",
+  "description": "Browser tests across the whole system (puppeteer-core + the installed Chrome). Need the app running.",
+  "scripts": {
+    "e2e": "node e2e.mjs screenshots",
+    "requirements": "node requirements.mjs"
+  },
+  "devDependencies": {
+    "puppeteer-core": "^26.0.0"
+  }
+}

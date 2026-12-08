@@ -5,21 +5,37 @@ node_modules/
 dist/
 *.tsbuildinfo
 
-# Backend database (created on first start from the seed data)
-server/data/
+# Legacy server database + uploads (created on first start from the seed data)
+legacy-server/data/
 *.tmp
+
+# Python (backend)
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+backend/data/
+*.db
+*.sqlite3
 
 # Logs
 *.log
 npm-debug.log*
 
-# Environment / secrets
+# Environment / secrets (keep the documented example)
 .env
 .env.*
+!.env.example
 
-# Test output (e2e screenshots)
+# Test output (e2e screenshots, coverage)
 /*.png
+e2e/screenshots/
 coverage/
+htmlcov/
+.coverage
 
 # Editor / OS files
 .vscode/
@@ -29,3 +45,6 @@ Thumbs.db
 
 # Internal brief (not part of the code)
 *.pdf
+
+# Sample documents for the Upload page are part of the project
+!legacy-server/seed/sample-docs/*.pdf

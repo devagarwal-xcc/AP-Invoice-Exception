@@ -1,0 +1,6 @@
+﻿# Development and test tools.
+-r requirements.txt
+pytest>=8.2
+# Test client transport for starlette.testclient (replaces httpx)
+httpx2
+ruff>=0.5
