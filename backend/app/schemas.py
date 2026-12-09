@@ -59,12 +59,6 @@ class WorkspaceSave(BaseModel):
     data: dict[str, Any] = Field(...)
 
 
-class TemplatePatch(BaseModel):
-    name: str | None = None
-    subject: str | None = None
-    body: str | None = None
-
-
 class SettingsPatch(BaseModel):
     """Manager-editable rules. Only the fields sent are changed."""
 
@@ -76,4 +70,29 @@ class SettingsPatch(BaseModel):
     dupSensitivity: Literal["Low", "Medium", "High"] | None = None
     followUpHours: float | None = Field(None, gt=0)
     autonomy: Literal["suggest", "auto"] | None = None
-    templates: dict[Literal["price", "qty", "grn", "po", "duplicate"], TemplatePatch] | None = None
+    label: str = Field("Rules", max_length=80)  # shown in the audit log, e.g. "Price tolerance"
+
+
+class TemplateIn(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    subject: str = Field(min_length=1, max_length=300)
+    body: str = Field(min_length=1, max_length=10000)
+
+
+class InvoiceAction(BaseModel):
+    action: Literal["approve", "send", "escalate", "hold", "release", "reject", "override", "not_duplicate"]
+    reason: str | None = Field(None, max_length=500)
+    note: str | None = Field(None, max_length=500)
+    alt: Literal["approve", "reject", "resolve"] | None = None
+
+
+class BulkAction(BaseModel):
+    action: Literal["approve"]
+    invoiceIds: list[str] = Field(min_length=1, max_length=200)
+
+
+class DraftPatch(BaseModel):
+    to: str | None = Field(None, max_length=300)
+    cc: str | None = Field(None, max_length=300)
+    subject: str | None = Field(None, max_length=300)
+    body: str | None = Field(None, max_length=10000)

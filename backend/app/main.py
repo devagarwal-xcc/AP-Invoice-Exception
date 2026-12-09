@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from . import errors, models  # noqa: F401  (models import registers tables)
 from .config import settings
 from .db import Base, SessionLocal, engine
-from .routers import assistant, auth, documents, resources, workspace
+from .routers import assistant, auth, commands, documents, resources, workspace
 from .seeding import ensure_seeded
 
 
@@ -32,7 +32,7 @@ errors.install(app)
 app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_methods=["*"], allow_headers=["*"])
 
 v1 = APIRouter(prefix="/api/v1")
-for r in (auth.router, workspace.router, resources.router, resources.threads_router, documents.router, assistant.router):
+for r in (auth.router, workspace.router, resources.router, resources.threads_router, documents.router, assistant.router, commands.router):
     v1.include_router(r)
 app.include_router(v1)
 

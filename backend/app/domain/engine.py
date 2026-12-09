@@ -305,3 +305,28 @@ def is_closed(inv: Dict) -> bool:
 
 def is_open(inv: Dict) -> bool:
     return inv["status"] != "Processing" and not is_closed(inv)
+
+
+def primary_action(inv: Dict, role: str) -> Dict:
+    """What the main button does for this invoice and role (port of primaryAction)."""
+    cls = inv.get("cls")
+    if not cls or inv["status"] == "Processing":
+        return {"kind": "none", "label": "Processing", "disabled": True}
+    if is_closed(inv):
+        return {"kind": "none", "label": "Closed", "disabled": True}
+    if inv.get("awaitingReply"):
+        return {"kind": "none", "label": "Awaiting reply", "disabled": True, "tooltip": "Waiting for a reply. See Communications"}
+    if inv.get("manualReview"):
+        return {"kind": "manual", "label": "Manual review", "disabled": False}
+    if inv["status"] == "On hold" and inv.get("heldBy") != "Agent":
+        return {"kind": "none", "label": "On hold", "disabled": True, "tooltip": inv.get("holdReason")}
+    if cls["actionKind"] == "confirm_duplicate":
+        return {"kind": "confirm_duplicate", "label": "Approve", "disabled": False}
+    if inv.get("escalated") or cls["requiresManager"]:
+        if role == "manager":
+            return {"kind": "manager_approve", "label": "Approve", "disabled": False}
+        return {"kind": "none", "label": "Requires manager approval", "disabled": True,
+                "tooltip": "Over the manager threshold: only the AP Manager can approve. You can escalate." if cls["requiresManager"] else "Escalated to the AP Manager"}
+    if cls["actionKind"] == "escalate" and role == "manager":
+        return {"kind": "manager_approve", "label": "Approve", "disabled": False}
+    return {"kind": cls["actionKind"], "label": "Approve", "disabled": False}

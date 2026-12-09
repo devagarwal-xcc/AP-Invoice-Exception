@@ -18,11 +18,10 @@ def test_manager_changes_rules_and_open_invoices_are_reevaluated(client, manager
 
 def test_settings_patch_is_partial_and_validated(client, manager):
     keep = client.get("/api/v1/settings", headers=manager).json()
-    r = put_settings(client, manager, autonomy="suggest", templates={"price": {"subject": "Hello {{invoice_no}}"}})
+    r = put_settings(client, manager, autonomy="suggest")
     s = r.json()["settings"]
-    assert s["autonomy"] == "suggest" and s["priceTolPct"] == keep["priceTolPct"] and s["templates"]["price"]["subject"] == "Hello {{invoice_no}}"
-    assert s["templates"]["price"]["body"] == keep["templates"]["price"]["body"]
-    for bad in ({"priceTolPct": -1}, {"priceTolPct": 101}, {"dupSensitivity": "Max"}, {"autonomy": "yolo"}, {"followUpHours": 0}, {"templates": {"nope": {}}}):
+    assert s["autonomy"] == "suggest" and s["priceTolPct"] == keep["priceTolPct"] and s["templates"] == keep["templates"]
+    for bad in ({"priceTolPct": -1}, {"priceTolPct": 101}, {"dupSensitivity": "Max"}, {"autonomy": "yolo"}, {"followUpHours": 0}):
         assert put_settings(client, manager, **bad).status_code == 422, bad
 
 
