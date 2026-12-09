@@ -1,13 +1,13 @@
-import { BarChart3, BookOpen, Eye, Inbox, LayoutDashboard, ListChecks, Lock, Mail, Menu, RotateCcw, Settings as SettingsIcon, Sparkles } from 'lucide-react';
+import { BarChart3, Eye, Inbox, LayoutDashboard, ListChecks, Lock, LogOut, Mail, Menu, Settings as SettingsIcon, UploadCloud, UserCheck } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useStore } from '../store/store';
 import { navigate } from '../router';
 import { USERS } from '../data/people';
 import { canAccess } from '../permissions';
-import { Button, MonoLabel, Segmented, Tooltip, cx } from './ui';
+import { Avatar, MonoLabel, Tooltip, cx } from './ui';
+import { useLogout } from '../auth/hooks';
+import { useAccounts } from '../auth/hooks';
 import { isOpen } from '../agent/engine';
-import type { Role } from '../types';
-import type { Speed } from '../store/state';
 
 export function Wordmark({ collapsed }: { collapsed?: boolean }) {
   if (collapsed) return <img src="/brand/xccelera-mark.svg" alt="Xccelera AI" className="h-[22px] w-auto" />;
@@ -44,17 +44,14 @@ function NavItem({ icon, label, active, badge, badgeTone = 'blue', onClick, disa
   return inner;
 }
 
-export function Sidebar({ path, collapsed, onToggle, onOpenGuide }: { path: string; collapsed: boolean; onToggle: () => void; onOpenGuide: () => void }) {
+export function Sidebar({ path, collapsed, onToggle }: { path: string; collapsed: boolean; onToggle: () => void }) {
   const role = useStore((s) => s.role);
-  const setRole = useStore((s) => s.setRole);
-  const speed = useStore((s) => s.speed);
-  const setSpeed = useStore((s) => s.setSpeed);
-  const reset = useStore((s) => s.reset);
-  const syncStatus = useStore((s) => s.syncStatus);
-  const serverVersion = useStore((s) => s.serverVersion);
-  const processNewInvoice = useStore((s) => s.processNewInvoice);
   const openCount = useStore((s) => Object.values(s.invoices).filter(isOpen).length);
   const unread = useStore((s) => s.threads.filter((t) => t.unread).length);
+
+  const toReview = useStore((s) => s.documents.filter((d) => d.status === 'needs_review').length);
+  const logout = useLogout();
+  const pendingClerks = (useAccounts(role === 'manager').data ?? []).filter((u) => u.role === 'clerk' && u.status === 'pending').length;
 
   const is = (p: string) => (p === '/' ? path === '/' : path.startsWith(p));
 
@@ -71,7 +68,7 @@ export function Sidebar({ path, collapsed, onToggle, onOpenGuide }: { path: stri
         )}
       </div>
 
-      {role === 'requester' ? (
+      {role === 'requester' && (
         <div className={cx('px-4 pb-2 pt-1', collapsed && 'px-3')}>
           <div className={cx('flex items-center gap-3 rounded-card border border-dashed border-line-strong bg-surface/70 px-3.5 py-3', collapsed && 'justify-center px-0')}>
             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-ok-bg text-ok-fg">
@@ -85,32 +82,6 @@ export function Sidebar({ path, collapsed, onToggle, onOpenGuide }: { path: stri
             )}
           </div>
         </div>
-      ) : (
-      <div className={cx('px-4 pb-2 pt-1', collapsed && 'px-3')}>
-        <Tooltip content={collapsed ? 'Process new invoice' : 'Simulates a new supplier invoice arriving in the AP mailbox (flow F1)'} side="right" className="w-full">
-          <button
-            type="button"
-            onClick={() => {
-              navigate('/inbox');
-              void processNewInvoice();
-            }}
-            className={cx(
-              'group flex w-full items-center gap-3 rounded-card border border-line bg-surface px-3.5 py-2.5 text-left shadow-card transition-all duration-150 hover:border-primary-soft-border hover:shadow-pop',
-              collapsed && 'justify-center px-0',
-            )}
-          >
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary-soft text-primary transition-transform group-hover:scale-105">
-              <Sparkles size={17} />
-            </span>
-            {!collapsed && (
-              <span>
-                <span className="block text-[14px] font-semibold text-ink">Process new invoice</span>
-                <span className="block text-[12px] text-muted [@media(max-height:820px)]:hidden">Run the agent on an incoming PDF</span>
-              </span>
-            )}
-          </button>
-        </Tooltip>
-      </div>
       )}
 
       <nav className={cx('shrink-0 px-4 pt-3', collapsed && 'px-3')}>
@@ -125,7 +96,9 @@ export function Sidebar({ path, collapsed, onToggle, onOpenGuide }: { path: stri
           {canAccess(role, 'inbox') && <NavItem collapsed={collapsed} icon={<Inbox size={17} />} label="Invoice Inbox" active={is('/inbox')} onClick={() => navigate('/inbox')} />}
           {canAccess(role, 'queue') && <NavItem collapsed={collapsed} icon={<ListChecks size={17} />} label="Exception Queue" active={is('/queue')} badge={openCount} onClick={() => navigate('/queue')} />}
           {canAccess(role, 'communications') && <NavItem collapsed={collapsed} icon={<Mail size={17} />} label="Communications" active={is('/communications')} badge={unread} badgeTone="red" onClick={() => navigate('/communications')} />}
+          {canAccess(role, 'upload') && <NavItem collapsed={collapsed} icon={<UploadCloud size={17} />} label="Upload documents" badge={toReview} active={is('/upload')} onClick={() => navigate('/upload')} />}
           {canAccess(role, 'reports') && <NavItem collapsed={collapsed} icon={<BarChart3 size={17} />} label="Reports" active={is('/reports')} onClick={() => navigate('/reports')} />}
+          {canAccess(role, 'approvals') && <NavItem collapsed={collapsed} icon={<UserCheck size={17} />} label="Access requests" active={is('/approvals')} badge={pendingClerks} badgeTone="red" onClick={() => navigate('/approvals')} />}
           {canAccess(role, 'settings') ? (
             <NavItem collapsed={collapsed} icon={<SettingsIcon size={17} />} label="Settings" active={is('/settings')} onClick={() => navigate('/settings')} />
           ) : (
@@ -136,67 +109,28 @@ export function Sidebar({ path, collapsed, onToggle, onOpenGuide }: { path: stri
         )}
       </nav>
 
-      {!collapsed ? (
-        <div className="mt-auto shrink-0 space-y-3 border-t border-line px-4 pb-3 pt-3">
-          <div>
-            <MonoLabel className="mb-1.5 px-1">Organisation</MonoLabel>
-            <select className="input cursor-pointer" defaultValue="nw" aria-label="Organisation">
-              <option value="nw">Northwind Manufacturing · AP</option>
-            </select>
-          </div>
-          <div>
-            <MonoLabel className="mb-1.5 px-1">Viewing as</MonoLabel>
-            <select className="input cursor-pointer" value={role} onChange={(e) => setRole(e.target.value as Role)} aria-label="Viewing as">
-              <option value="clerk">Priya Sharma · AP Clerk</option>
-              <option value="manager">Daniel Weber · AP Manager</option>
-              <option value="requester">Sophie Martin · Requester</option>
-            </select>
-            <p className="mt-1.5 px-1 text-[12px] leading-snug text-muted [@media(max-height:940px)]:hidden">{USERS[role].description}</p>
-          </div>
-          <div className="flex items-center justify-between gap-2 px-1">
-            <Tooltip content="Scales every simulated agent delay">
-              <span className="mono-label">Agent speed</span>
-            </Tooltip>
-            <Segmented<Speed>
-              size="sm"
-              value={speed}
-              onChange={setSpeed}
-              options={[
-                { value: 1, label: '1x' },
-                { value: 2, label: '2x' },
-                { value: 4, label: '4x' },
-              ]}
-            />
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            <Button size="sm" icon={<BookOpen size={14} />} onClick={onOpenGuide}>
-              Demo guide
-            </Button>
-            <Button size="sm" icon={<RotateCcw size={14} />} onClick={() => void reset()}>
-              Reset demo
-            </Button>
-          </div>
-          <Tooltip content="Data is stored by the prototype backend (server/data/db.json) and survives a page refresh" className="w-full">
-            <div className="flex w-full items-center gap-1.5 px-1 font-mono text-[10.5px] text-label">
-              <span className={cx('h-1.5 w-1.5 rounded-full', syncStatus === 'error' ? 'bg-bad-fg' : syncStatus === 'saving' ? 'animate-pulse bg-warn-fg' : 'bg-ok-fg')} />
-              {syncStatus === 'error' ? 'Backend offline: changes not saved' : syncStatus === 'saving' ? 'Saving to backend…' : `Saved to backend · v${serverVersion}`}
+      <div className={cx('mt-auto shrink-0 border-t border-line px-4 py-4', collapsed && 'flex justify-center px-2')}>
+        {collapsed ? (
+          <Tooltip content="Sign out" side="right">
+            <button type="button" className="rounded-ctl border border-line bg-surface p-2 text-body hover:text-primary" onClick={logout} aria-label="Sign out">
+              <LogOut size={16} />
+            </button>
+          </Tooltip>
+        ) : (
+          <div className="flex items-center gap-3">
+            <Avatar initials={USERS[role].initials} size={34} />
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-[13px] font-semibold text-ink">{USERS[role].name}</div>
+              <div className="truncate text-[12px] text-muted">{USERS[role].title.replace(' (view only)', '')}</div>
             </div>
-          </Tooltip>
-        </div>
-      ) : (
-        <div className="mt-auto flex shrink-0 flex-col items-center gap-2 border-t border-line py-4">
-          <Tooltip content="Demo guide" side="right">
-            <button type="button" className="rounded-ctl border border-line bg-surface p-2 text-body hover:text-primary" onClick={onOpenGuide} aria-label="Demo guide">
-              <BookOpen size={16} />
-            </button>
-          </Tooltip>
-          <Tooltip content="Reset demo" side="right">
-            <button type="button" className="rounded-ctl border border-line bg-surface p-2 text-body hover:text-primary" onClick={() => void reset()} aria-label="Reset demo">
-              <RotateCcw size={16} />
-            </button>
-          </Tooltip>
-        </div>
-      )}
+            <Tooltip content="Sign out">
+              <button type="button" className="rounded-ctl p-2 text-muted hover:bg-white hover:text-ink" onClick={logout} aria-label="Sign out">
+                <LogOut size={16} />
+              </button>
+            </Tooltip>
+          </div>
+        )}
+      </div>
     </aside>
   );
 }

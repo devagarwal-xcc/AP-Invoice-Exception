@@ -1,10 +1,11 @@
 import { create } from 'zustand';
 import { immer } from 'zustand/middleware/immer';
 import type { AppData, Speed } from './state';
-import type { DraftEmail, EmailTemplate, Invoice, Message, Role, Settings, TemplateKey, Thread } from '../types';
+import type { DocType, DraftEmail, EmailTemplate, Invoice, Message, Role, Settings, TemplateKey, Thread } from '../types';
 import { buildLines, netDays, totals } from './invoiceMath';
 import { emptyData, type PersistedData } from './persist';
-import { api, syncFlags } from './api';
+import { api, syncFlags, v1 } from './api';
+import { mConfirmDocument, mDiscardDocument, type DocForm } from './documents';
 import { AGENT, addFeed, logAudit, notify, pushToast, reclassifyAll, requesterActor, runAgent, supplierActor, uid, userActor, type ActorRef } from './ops';
 import { primaryAction } from '../agent/engine';
 import { DAY, HOUR, fmtMoney, fmtNum, fmtUnit, fmtDate, round2 } from '../agent/format';
@@ -28,6 +29,10 @@ export interface Actions {
   dismissProcessing: () => void;
 
   processNewInvoice: () => Promise<void>;
+  /** Stores a file on the server, reads it, and adds it to the review list. Resolves to the document id. */
+  uploadDocument: (blob: Blob, name: string, typeHint?: DocType) => Promise<string>;
+  confirmDocument: (id: string, form: DocForm) => Promise<{ ok: boolean; invoiceId?: string }>;
+  discardDocument: (id: string, reason: string) => void;
   completeSeedProcessing: (invoiceId: string) => void;
 
   approve: (invoiceId: string) => void;
@@ -433,6 +438,7 @@ ${t.counterpartName.split(' ')[0]}`;
         try {
           set((s) => {
             Object.assign(s, data);
+            s.documents = data.documents ?? [];
             s.serverVersion = version;
             s.loaded = true;
             s.loadError = null;
@@ -494,6 +500,44 @@ ${t.counterpartName.split(' ')[0]}`;
       dismissProcessing: () =>
         set((s) => {
           s.processing = null;
+        }),
+
+      uploadDocument: async (blob, name, typeHint) => {
+        const r = await v1.uploadDocument(blob, name, typeHint);
+        const type: DocType = typeHint ?? r.extraction.detectedType ?? 'invoice';
+        const me = USERS[get().role];
+        set((s) => {
+          s.documents.unshift({
+            id: r.id,
+            type,
+            status: 'needs_review',
+            fileName: r.fileName,
+            mime: r.mime,
+            size: r.size,
+            sha256: r.sha256,
+            uploadedBy: me.name,
+            uploadedAt: Date.now(),
+            extraction: r.extraction,
+          });
+          logAudit(s, r.id, userActor(s.role), 'Document uploaded', `${r.fileName}${r.duplicateOf ? ` · identical file already uploaded as ${r.duplicateOf}` : ''}`);
+          if (r.duplicateOf) pushToast(s, 'warning', 'Duplicate file', `${r.fileName} is identical to ${r.duplicateOf}`);
+        });
+        return r.id;
+      },
+
+      confirmDocument: async (id, form) => {
+        let res: { ok: boolean; invoiceId?: string } = { ok: false };
+        set((s) => {
+          res = mConfirmDocument(s, id, form, Date.now());
+          if (!res.ok) pushToast(s, 'error', 'Could not confirm', 'Fix the issues listed under Checks');
+        });
+        return res;
+      },
+
+      discardDocument: (id, reason) =>
+        set((s) => {
+          mDiscardDocument(s, id, reason, Date.now());
+          pushToast(s, 'info', 'Document discarded');
         }),
 
       processNewInvoice: async () => {

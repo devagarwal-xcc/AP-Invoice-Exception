@@ -38,7 +38,7 @@ function ToastItem({ t }: { t: Toast }) {
 export function Toaster() {
   const toasts = useStore((s) => s.toasts);
   return (
-    <div className="pointer-events-none fixed bottom-5 right-5 z-[90] flex flex-col gap-2">
+    <div className="pointer-events-none fixed bottom-24 right-6 z-[90] flex flex-col gap-2">
       {toasts.map((t) => (
         <ToastItem key={t.id} t={t} />
       ))}

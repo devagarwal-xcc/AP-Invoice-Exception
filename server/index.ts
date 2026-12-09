@@ -8,7 +8,7 @@
  * - Also exposes read-only REST endpoints (vendors, invoices, POs, GRNs, threads, audit) for inspection.
  *
  * The agent rules still run in the browser (src/agent/engine.ts): this is a basic persistence backend,
- * not a real ERP. There is no authentication and no "pay" endpoint.
+ * not a real ERP. Sign-in lives in server/auth.ts. There is no "pay" endpoint.
  */
 import express, { type Request, type Response } from 'express';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { buildInitialState } from './seed/buildSeed';
 import { pickPersisted, type PersistedData } from '../src/store/persist';
 import type { Invoice } from '../src/types';
+import { authRouter, requireAuth, setVendorNames } from './auth';
 
 const PORT = Number(process.env.PORT ?? 4000);
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -38,7 +39,10 @@ function loadDb(): Db {
   if (existsSync(DB_FILE)) {
     try {
       const db = JSON.parse(readFileSync(DB_FILE, 'utf8')) as Db;
-      if (db?.data?.invoices && typeof db.version === 'number') return db;
+      if (db?.data?.invoices && typeof db.version === 'number') {
+        db.data.documents ??= []; // older databases predate document uploads
+        return db;
+      }
       console.warn('[api] db.json is malformed: re-seeding');
     } catch (e) {
       console.warn(`[api] could not read db.json (${(e as Error).message}): re-seeding`);
@@ -63,6 +67,11 @@ app.use((req, _res, next) => {
   if (req.method !== 'GET') console.log(`[api] ${req.method} ${req.path}`);
   next();
 });
+
+// Auth + uploads first; everything else under /api (except health) needs a signed-in user.
+setVendorNames(() => Object.values(db.data.vendors).map((v) => v.name));
+app.use('/api', authRouter);
+app.use('/api', (req, res, next) => (req.path === '/health' ? next() : requireAuth(req, res, next)));
 
 const meta = () => ({ version: db.version, updatedAt: db.updatedAt, seededAt: db.seededAt });
 

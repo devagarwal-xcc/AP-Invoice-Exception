@@ -1,6 +1,7 @@
 import type {
   AppNotification,
   Catalog,
+  DocRecord,
   AuditEntry,
   FeedItem,
   GRN,
@@ -40,5 +41,6 @@ export interface AppData {
   replyProcessing: ReplyProcessingState | null;
   history: History;
   yesterday: KpiSnapshot;
+  documents: DocRecord[];
   counters: { invoice: number; po: number; grn: number; cn: number; newTpl: number };
 }

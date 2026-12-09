@@ -1,11 +1,14 @@
 import { useMemo, useState } from 'react';
-import { AlertTriangle, Bell, CheckCircle2, ChevronDown, Folder, Mail, Search, Settings2, UserRound, Zap } from 'lucide-react';
+import { AlertTriangle, Bell, CheckCircle2, ChevronDown, Folder, LogOut, Mail, Search, Settings2, Zap } from 'lucide-react';
+import { useLogout } from '../auth/hooks';
 import { useStore } from '../store/store';
 import { navigate } from '../router';
 import { USERS } from '../data/people';
-import { Avatar, StatusBadge, cx, usePopover, MonoLabel, Term } from './ui';
+import { Avatar, Button, StatusBadge, cx, usePopover, MonoLabel, Term } from './ui';
 import { fmtMoney, fmtRelative } from '../agent/format';
-import type { AppNotification, Role } from '../types';
+import type { AppNotification } from '../types';
+
+export const OPEN_UPLOAD_EVENT = 'ap-open-upload';
 
 const NOTIF_ICON: Record<AppNotification['kind'], JSX.Element> = {
   escalation: <AlertTriangle size={15} className="text-warn-fg" />,
@@ -146,45 +149,8 @@ function Notifications() {
   );
 }
 
-function RoleChip() {
-  const role = useStore((s) => s.role);
-  const setRole = useStore((s) => s.setRole);
-  const { open, setOpen, ref } = usePopover();
-  return (
-    <div ref={ref} className="relative">
-      <button type="button" onClick={() => setOpen(!open)} className="flex h-10 items-center gap-2 rounded-full border border-line bg-surface pl-3 pr-2.5 text-[13px] font-medium text-ink hover:border-line-strong">
-        <UserRound size={15} className="text-muted" />
-        {USERS[role].title}
-        <ChevronDown size={14} className="text-muted" />
-      </button>
-      {open && (
-        <div className="absolute right-0 top-12 z-50 w-[300px] rounded-card border border-line bg-surface p-2 shadow-pop anim-slide-in">
-          <MonoLabel className="px-2 pb-1 pt-1">Viewing as</MonoLabel>
-          {(['clerk', 'manager', 'requester'] as Role[]).map((r) => (
-            <button
-              type="button"
-              key={r}
-              onClick={() => {
-                setRole(r);
-                setOpen(false);
-              }}
-              className={cx('flex w-full items-center gap-3 rounded-ctl px-2 py-2 text-left hover:bg-subtle', role === r && 'bg-primary-soft')}
-            >
-              <Avatar initials={USERS[r].initials} size={30} />
-              <span className="min-w-0 flex-1">
-                <span className="block text-[13px] font-semibold text-ink">{USERS[r].name}</span>
-                <span className="block text-[12px] text-muted">{USERS[r].title}</span>
-              </span>
-              {role === r && <CheckCircle2 size={16} className="text-primary" />}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
 function UserMenu() {
+  const logout = useLogout();
   const role = useStore((s) => s.role);
   const { open, setOpen, ref } = usePopover();
   const u = USERS[role];
@@ -203,7 +169,7 @@ function UserMenu() {
             </div>
           </div>
           <div className="mt-3 rounded-ctl bg-subtle px-3 py-2 font-mono text-[11px] text-muted">{u.email}</div>
-          <p className="mt-3 text-[12px] leading-snug text-muted">Demo mode: no login. Switch roles from the “Viewing as” control.</p>
+          <Button className="mt-3 w-full" icon={<LogOut size={14} />} onClick={logout}>Sign out</Button>
         </div>
       )}
     </div>
@@ -253,7 +219,6 @@ export function TopBar() {
       </div>
       <div className="flex items-center gap-2.5">
         {role !== 'requester' && <Notifications />}
-        <RoleChip />
         <UserMenu />
       </div>
     </header>

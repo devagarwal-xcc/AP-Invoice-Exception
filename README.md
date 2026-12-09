@@ -18,6 +18,22 @@ Open http://localhost:5173. The web app reaches the backend through Vite's `/api
 
 Other commands: `npm run build && npm start` (backend + production build on http://localhost:4173), `npm run db:reset` (re-seed from the terminal; the backend must be running).
 
+## Sign-in, roles and uploads
+
+The app now opens on a sign-in / sign-up screen (`server/auth.ts`, accounts in `server/data/users.json`; "re-seed" never touches them).
+
+| Role | Access | Sign-up |
+| --- | --- | --- |
+| AP Manager | Everything, plus Settings (edit) and **Access requests** (approve clerks) | Needs the manager code (`MANAGER_SIGNUP_CODE`, default `NW-MGR-2026`) |
+| AP Clerk | Dashboard, Inbox, Queue, Communications, Reports; Settings is locked | Account stays *pending* until a manager approves it |
+| Requester / Buyer | Communication only | Immediate |
+
+Demo accounts: `daniel.weber@northwind-mfg.com` / `Manager@123`, `priya.sharma@northwind-mfg.com` / `Clerk@123`, `sophie.martin@northwind-mfg.com` / `Buyer@123`.
+
+**Upload documents** (sidebar → `/upload`): drop PDF/PNG/JPG files (20 MB each). The server stores the original and reads text PDFs (`server/extract.ts`, via `unpdf`); scans and images have no OCR yet, so those are typed in by hand. Open a document (`/upload/DOC-0001`) to review what was read, fix flagged fields, and confirm. A confirmed PO or goods receipt is linked by PO number (a GRN without its PO waits), and a confirmed invoice runs the agent; late POs/GRNs re-check waiting invoices. The "Sample documents" panel only shows with `VITE_DEMO_MODE=1` and no sample files are bundled. **Invoice assistant**: the X button (bottom right) answers invoice/PO status and buyer updates from the Invoice Inbox data.
+
+All `/api` routes except `/api/health` now need a bearer token, so `scripts/e2e.mjs` and `scripts/smoke.ts` that call the API directly will need a token.
+
 ## Backend
 
 | Endpoint | What it does |

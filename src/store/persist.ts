@@ -19,6 +19,7 @@ export const PERSISTED_KEYS = [
   'history',
   'yesterday',
   'counters',
+  'documents',
 ] as const satisfies readonly (keyof AppData)[];
 
 export type PersistedKey = (typeof PERSISTED_KEYS)[number];
@@ -67,6 +68,7 @@ export function emptyData(): AppData {
     replyProcessing: null,
     history: { resolvedPerDayBase: [], weeklyResolutionDays: [], weeklySavings: [], vendorExceptionBase: {}, resolvedBase: { n: 0, totalDays: 0 } },
     yesterday: { autoMatchedPct: 0, openExceptions: 0, avgDays: 0, duplicates: 0 },
+    documents: [],
     counters: { invoice: 2231, po: 7791, grn: 5530, cn: 913, newTpl: 0 },
   };
 }

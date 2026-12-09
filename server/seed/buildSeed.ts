@@ -54,6 +54,7 @@ export function buildInitialState(now: number = Date.now()): AppData {
       resolvedBase: { n: 46, totalDays: 46 * 2.4 },
     },
     yesterday: { autoMatchedPct: 0, openExceptions: 0, avgDays: 0, duplicates: 0 },
+    documents: [],
     counters: { invoice: 2231, po: 7791, grn: 5530, cn: 913, newTpl: 0 },
   };
 

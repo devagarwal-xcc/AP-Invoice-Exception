@@ -316,3 +316,60 @@ export interface Catalog {
   vendorMeta: Record<string, VendorMeta>;
   newInvoiceTemplates: NewInvoiceTemplate[];
 }
+
+/* ---- Uploaded documents (PO / GRN / invoice files) ---- */
+export type DocType = 'invoice' | 'po' | 'grn';
+export type DocStatus = 'needs_review' | 'waiting' | 'linked' | 'discarded';
+
+export interface ExtractedLine {
+  description: string;
+  qty: number;
+  unitPrice: number;
+}
+
+/** What the server-side reader found in the file. Missing fields stay undefined (never invented). */
+export interface Extraction {
+  ok: boolean;
+  /** Overall confidence 0-100 (how many fields were read with a clear label). */
+  confidence: number;
+  message: string;
+  detectedType?: DocType;
+  fields: {
+    supplier?: string;
+    number?: string;
+    poNo?: string;
+    date?: string;
+    total?: number;
+    currency?: Currency;
+    terms?: string;
+    taxRate?: number;
+    requester?: string;
+    receivedBy?: string;
+  };
+  lines?: ExtractedLine[];
+  /** 0-100 per field key; absent key = not found. */
+  fieldConfidence: Record<string, number>;
+}
+
+export interface DocRecord {
+  id: string;
+  type: DocType;
+  status: DocStatus;
+  fileName: string;
+  mime: string;
+  size: number;
+  sha256: string;
+  uploadedBy: string;
+  uploadedAt: number;
+  extraction: Extraction;
+  vendorId?: string;
+  number?: string;
+  poNo?: string;
+  source?: string;
+  /** Waiting reason or discard reason. */
+  note?: string;
+  /** Invoice id or PO number this document became. */
+  recordRef?: string;
+  confirmedBy?: string;
+  confirmedAt?: number;
+}

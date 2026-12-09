@@ -3,7 +3,15 @@ import { useRoute } from './router';
 import { useStore } from './store/store';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
-import { DemoGuide, ProcessingCard, Toaster } from './components/Overlays';
+import { ProcessingCard, Toaster } from './components/Overlays';
+import { ChatLauncher } from './components/ChatLauncher';
+import { UploadPage } from './pages/Upload';
+import { DocumentReview } from './pages/DocumentReview';
+import { ApprovalsPage } from './pages/Approvals';
+import { AuthPage } from './auth/AuthPage';
+import { useMe } from './auth/hooks';
+import { applyIdentity, getToken, setToken, UNAUTHORIZED_EVENT, type AuthUser } from './auth/session';
+import { useQueryClient } from '@tanstack/react-query';
 import { Dashboard } from './pages/Dashboard';
 import { InboxPage } from './pages/Inbox';
 import { QueuePage } from './pages/Queue';
@@ -17,10 +25,9 @@ import { connectBackend } from './store/sync';
 import { Button, Glow } from './components/ui';
 import { Loader2, ServerCrash } from 'lucide-react';
 
-export default function App() {
+function Workspace() {
   const route = useRoute();
   const [collapsed, setCollapsed] = useState(false);
-  const [guide, setGuide] = useState(false);
   const epoch = useStore((s) => s.epoch);
   const role = useStore((s) => s.role);
   const loaded = useStore((s) => s.loaded);
@@ -64,6 +71,12 @@ export default function App() {
     case 'reports':
       page = <Reports />;
       break;
+    case 'upload':
+      page = second ? <DocumentReview key={second} id={second} /> : <UploadPage />;
+      break;
+    case 'approvals':
+      page = <ApprovalsPage />;
+      break;
     default:
       page = <Dashboard />;
   }
@@ -105,7 +118,7 @@ export default function App() {
 
   return (
     <div className="flex h-full overflow-hidden">
-      <Sidebar path={route.path} collapsed={collapsed} onToggle={() => setCollapsed((c) => !c)} onOpenGuide={() => setGuide(true)} />
+      <Sidebar path={route.path} collapsed={collapsed} onToggle={() => setCollapsed((c) => !c)} />
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar />
         <main id="main-scroll" className="thin-scroll flex-1 overflow-y-auto">
@@ -114,7 +127,39 @@ export default function App() {
       </div>
       <ProcessingCard />
       <Toaster />
-      <DemoGuide open={guide} onClose={() => setGuide(false)} />
+      {role !== 'requester' && <ChatLauncher />}
     </div>
   );
+}
+
+/** Shows the sign-in screen until a valid, approved session exists, then mounts the workspace. */
+export default function App() {
+  const qc = useQueryClient();
+  const hasToken = !!getToken();
+  const me = useMe();
+
+  useEffect(() => {
+    const out = () => {
+      setToken(null);
+      qc.clear();
+      window.location.reload();
+    };
+    window.addEventListener(UNAUTHORIZED_EVENT, out);
+    return () => window.removeEventListener(UNAUTHORIZED_EVENT, out);
+  }, [qc]);
+
+  if (hasToken && me.isLoading) {
+    return (
+      <div className="flex h-full items-center justify-center">
+        <Loader2 size={22} className="animate-spin text-primary" />
+      </div>
+    );
+  }
+  const user: AuthUser | undefined = hasToken ? me.data : undefined;
+  if (!user) return <AuthPage />;
+
+  // Role comes from the account, never from a client-side switcher.
+  applyIdentity(user);
+  if (useStore.getState().role !== user.role) useStore.setState({ role: user.role });
+  return <Workspace key={user.id} />;
 }
