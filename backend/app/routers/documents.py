@@ -26,6 +26,7 @@ from ..domain.documents import register_upload
 from ..models import Document, User, now_iso
 from ..ocr import get_ocr_engine
 from ..storage import get_storage
+from .. import workspace_store as store
 from .workspace import get_ws
 
 router = APIRouter(tags=["documents"])
@@ -94,7 +95,7 @@ async def upload_document(
     kind = hint or extraction.get("detectedType") or "invoice"
     now = int(time.time() * 1000)
     record = register_upload(ctx, doc.id, {"fileName": name, "mime": doc.mime, "size": doc.size, "sha256": sha}, kind, extraction, dup.id if dup else None, now)
-    ws.version, ws.updated_at, ws.data = ws.version + 1, now_iso(), wdata
+    store.save(db, ws, wdata)
     db.commit()
     return {"id": doc.id, "fileName": name, "mime": doc.mime, "size": doc.size, "sha256": sha, "duplicateOf": dup.id if dup else None, "extraction": extraction,
             "document": record, "version": ws.version, "data": wdata, "toasts": ctx["toasts"]}

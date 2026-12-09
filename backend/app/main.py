@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from . import errors, models  # noqa: F401  (models import registers tables)
+from . import errors, models, workspace_store  # noqa: F401  (models import registers tables)
 from .config import settings
 from .hardening import HardeningMiddleware, validate_production
 from .db import Base, SessionLocal, engine
@@ -65,5 +65,4 @@ app.include_router(v1)
 @app.get("/api/health", tags=["health"])
 def health():
     with SessionLocal() as db:
-        ws = db.get(models.Workspace, 1)
-        return {"ok": True, "version": ws.version if ws else 0, "invoices": len(ws.data["invoices"]) if ws else 0}
+        return {"ok": True, "version": workspace_store.version(db), "invoices": workspace_store.count_invoices(db)}

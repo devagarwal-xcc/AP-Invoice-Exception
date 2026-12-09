@@ -105,6 +105,7 @@ app/
   ocr.py         OCR adapter (RapidOCR; fake in tests; none = manual entry)
   storage.py     file storage adapter (local disk / S3 / MinIO)
   seeding.py     demo users + workspace seed
+  workspace_store.py  the record tables <-> the workspace shape the rules use: load, save (writes only changed rows), SQL per-record reads
   domain/        engine.py (3-way match, duplicates, classification, drafts), agent.py (apply the agent's decision, audit, feed), actions.py (human decisions), assistant.py, fmt.py (JS-compatible formatting)
   routers/       auth.py, workspace.py, resources.py, documents.py, assistant.py, commands.py, mail.py, insights.py, events.py, admin.py
   domain/metrics.py  dashboard / queue / report numbers (port of the browser selectors)
@@ -124,7 +125,7 @@ tests/           pytest (in-memory SQLite)
 
 ## Known gaps
 
-- The shared state is one versioned JSON document (`workspace` table). The API never writes it directly: every change is a command (row-locked, role-checked, audited, versioned). Moving to a table per record (design doc section 7) is a storage change still to do; the whole-document lock goes away with it.
+- The shared state is stored per record (see Layout) and commands still serialise on one row lock, so write throughput is one command at a time. That is fine for an AP team; a per-invoice lock would be the next step if it ever is not.
 - The agent rules exist twice on purpose: TypeScript in the browser's local store (the parity oracle for the tests and the offline smoke tests) and Python here (what production runs).
 - `GmailProvider` is written against the Gmail API but has not been run (no credentials yet); everything else in the mail layer is tested against the fake provider. There is no automatic follow-up timer: follow-ups are sent by a person (the doc requires human approval before sending).
 - `AnthropicLlm` is tested against a stub SDK client only (no key yet). Draft rewriting and assistant rephrasing by the model are not built (the doc leaves them optional).

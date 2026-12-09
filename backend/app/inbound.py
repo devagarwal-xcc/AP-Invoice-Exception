@@ -10,6 +10,7 @@ from .domain.replies import find_thread_for_inbound, ingest_inbound
 from .llm_tasks import summarize_reply
 from .mail import Inbound, get_mail_provider
 from .models import InboundMail, now_iso
+from . import workspace_store as store
 from .routers.workspace import get_ws
 
 
@@ -27,7 +28,7 @@ def ingest(db: Session, msg: Inbound) -> str:
         if t:
             ts = msg.ts_ms or int(time.time() * 1000)
             ingest_inbound(data, t, msg.from_name, msg.from_email, msg.body, msg.subject, ts, msg.message_id, summary)
-            ws.version, ws.updated_at, ws.data = ws.version + 1, now_iso(), data
+            store.save(db, ws, data)
             outcome, thread_id = "attached", t["id"]
         else:
             outcome, thread_id = "unmatched", None

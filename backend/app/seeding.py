@@ -2,7 +2,8 @@ import json
 from sqlalchemy.orm import Session
 
 from .config import settings
-from .models import User, Workspace, now_iso
+from . import workspace_store
+from .models import User, Workspace
 from .security import hash_password, new_salt
 
 DEMO_USERS = [
@@ -16,15 +17,10 @@ def load_seed_data() -> dict:
     return json.loads(settings.seed_file.read_text(encoding="utf-8"))
 
 
-def seed_workspace(db: Session, previous_version: int = 0) -> Workspace:
-    now = now_iso()
-    ws = db.get(Workspace, 1)
-    if ws is None:
-        ws = Workspace(id=1)
-        db.add(ws)
-    ws.version, ws.updated_at, ws.seeded_at, ws.data = previous_version + 1, now, now, load_seed_data()
+def seed_workspace(db: Session, previous_version: int = 0):
+    state = workspace_store.replace_all(db, load_seed_data(), previous_version)
     db.commit()
-    return ws
+    return state
 
 
 def seed_demo_users(db: Session) -> None:

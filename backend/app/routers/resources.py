@@ -10,6 +10,7 @@ from fastapi import APIRouter
 
 from ..deps import DB, STAFF, CurrentUser
 from ..errors import ApiError
+from .. import workspace_store as store
 from .workspace import get_ws
 
 router = APIRouter(tags=["resources"], dependencies=[STAFF])
@@ -27,42 +28,50 @@ def _item(coll: dict[str, Any], key: str, label: str) -> Any:
     return coll[key]
 
 
+def _found(rec: Any, label: str, key: str) -> Any:
+    if rec is None:
+        raise ApiError(404, f"{label} {key} not found")
+    return rec
+
+
+# These read straight from the record tables (indexed columns), not from the whole workspace.
+
 @router.get("/vendors")
 def list_vendors(db: DB, _u: CurrentUser):
-    return list(_data(db)["vendors"].values())
+    return store.vendors(db)
 
 
 @router.get("/vendors/{vendor_id}")
 def get_vendor(vendor_id: str, db: DB, _u: CurrentUser):
-    return _item(_data(db)["vendors"], vendor_id, "Vendor")
+    return _found(store.vendor(db, vendor_id), "Vendor", vendor_id)
 
 
 @router.get("/purchase-orders")
 def list_pos(db: DB, _u: CurrentUser):
-    return list(_data(db)["pos"].values())
+    return store.purchase_orders(db)
 
 
 @router.get("/purchase-orders/{po_no}")
 def get_po(po_no: str, db: DB, _u: CurrentUser):
-    return _item(_data(db)["pos"], po_no, "Purchase order")
+    return _found(store.purchase_order(db, po_no), "Purchase order", po_no)
 
 
 @router.get("/goods-receipts")
 def list_grns(db: DB, _u: CurrentUser):
-    return list(_data(db)["grns"].values())
+    return store.goods_receipts(db)
 
 
 @router.get("/goods-receipts/{po_no}")
 def get_grn(po_no: str, db: DB, _u: CurrentUser):
-    return _item(_data(db)["grns"], po_no, "Goods receipt for PO")
+    return _found(store.goods_receipt(db, po_no), "Goods receipt for PO", po_no)
 
 
-def _summary(d: dict[str, Any], i: dict[str, Any]) -> dict[str, Any]:
+def _summary(vendor_names: dict[str, str], i: dict[str, Any]) -> dict[str, Any]:
     from datetime import datetime, timezone
 
     return {
         "id": i["id"],
-        "vendor": d["vendors"].get(i["vendorId"], {}).get("name"),
+        "vendor": vendor_names.get(i["vendorId"]),
         "vendorRef": i.get("vendorRef"),
         "amount": i.get("total"),
         "currency": i.get("currency"),
@@ -78,28 +87,21 @@ def _summary(d: dict[str, Any], i: dict[str, Any]) -> dict[str, Any]:
 
 @router.get("/invoices")
 def list_invoices(db: DB, _u: CurrentUser, status: str | None = None, vendorId: str | None = None):
-    d = _data(db)
-    rows = [
-        i
-        for i in d["invoices"].values()
-        if (not status or i["status"].lower() == status.lower()) and (not vendorId or i["vendorId"] == vendorId)
-    ]
-    rows.sort(key=lambda i: i["receivedAt"], reverse=True)
-    return [_summary(d, i) for i in rows]
+    names = {v["id"]: v["name"] for v in store.vendors(db)}
+    return [_summary(names, i) for i in store.invoices(db, status, vendorId)]
 
 
 @router.get("/invoices/{invoice_id}")
 def get_invoice(invoice_id: str, db: DB, _u: CurrentUser):
-    d = _data(db)
-    inv = _item(d["invoices"], invoice_id, "Invoice")
-    po = d["pos"].get(inv["poNo"]) if inv.get("poNo") else None
+    inv = _found(store.invoice(db, invoice_id), "Invoice", invoice_id)
+    po = store.purchase_order(db, inv["poNo"]) if inv.get("poNo") else None
     return {
         "invoice": inv,
-        "vendor": d["vendors"].get(inv["vendorId"]),
+        "vendor": store.vendor(db, inv["vendorId"]),
         "po": po,
-        "grn": d["grns"].get(po["no"]) if po else None,
-        "threads": [t for t in d["threads"] if t["invoiceId"] == invoice_id],
-        "audit": sorted((a for a in d["audit"] if a["invoiceId"] == invoice_id), key=lambda a: a["timestamp"]),
+        "grn": store.goods_receipt(db, po["no"]) if po else None,
+        "threads": store.threads_for(db, invoice_id),
+        "audit": store.audit_for(db, invoice_id),
     }
 
 

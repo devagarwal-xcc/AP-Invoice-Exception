@@ -34,6 +34,7 @@ from ..domain.actions import ActionError, make_ctx
 from ..errors import ApiError
 from ..models import User, now_iso
 from ..schemas import NotificationsRead, ReplyIn, ThreadPatch, BulkAction, DiscardIn, DocForm, DraftPatch, InvoiceAction, SettingsPatch, TemplateIn
+from .. import workspace_store as store
 from .workspace import get_ws
 
 router = APIRouter(tags=["commands"])
@@ -50,7 +51,7 @@ def run(db, user: User, fn: Callable[[dict, dict, int], dict | None], slim: bool
     except ActionError as e:
         raise ApiError(e.status, e.message)
     outbox.queue_new(data, before)  # emails created by this command are saved as queued, then delivered below
-    ws.version, ws.updated_at, ws.data = ws.version + 1, now_iso(), data
+    store.save(db, ws, data)
     db.commit()
     data, version, failures = outbox.flush(db)
     if slim:  # frequent tiny writes (typing in a draft, marking read): no need to ship the whole workspace back

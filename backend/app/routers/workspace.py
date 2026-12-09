@@ -9,7 +9,8 @@ from fastapi import APIRouter
 from ..deps import DB, STAFF, CurrentUser
 from ..domain.demo import visible_to_requester
 from ..errors import ApiError
-from ..models import Workspace, now_iso
+from .. import workspace_store as store
+from ..workspace_store import State
 from ..schemas import WorkspaceOut, WorkspaceVersion
 from ..seeding import seed_workspace
 
@@ -18,14 +19,11 @@ router = APIRouter(prefix="/workspace", tags=["workspace"], dependencies=[])
 REQUIRED = ("vendors", "invoices", "pos", "grns", "threads", "audit", "settings")
 
 
-def get_ws(db, lock: bool = False) -> Workspace:
-    ws = db.get(Workspace, 1, with_for_update=lock)
-    if ws is None:
-        raise ApiError(503, "Workspace is not initialised")
-    return ws
+def get_ws(db, lock: bool = False) -> State:
+    return store.load(db, lock)
 
 
-def out(ws: Workspace) -> WorkspaceOut:
+def out(ws: State) -> WorkspaceOut:
     return WorkspaceOut(version=ws.version, updatedAt=ws.updated_at, seededAt=ws.seeded_at, data=ws.data)
 
 

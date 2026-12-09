@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from .domain.agent import add_feed
 from .mail import MailError, Outbound, get_mail_provider
 from .models import now_iso
+from . import workspace_store as store
 from .routers.workspace import get_ws
 
 log = logging.getLogger("outbox")
@@ -59,7 +60,7 @@ def flush(db: Session) -> tuple[Dict, int, list[Dict]]:
                 if toast:
                     toasts.append(toast)
     if changed:
-        ws.version, ws.updated_at, ws.data = ws.version + 1, now_iso(), data
+        store.save(db, ws, data)
         db.commit()
     else:
         db.rollback()  # release the row lock
@@ -83,6 +84,6 @@ def retry(db: Session, thread_id: str, message_id: str) -> tuple[Dict, int, list
     toast = _attempt(t, m)
     if not toast:
         add_feed(data, "email", f"Delivered the email to {m['toName']} on {t['invoiceId']} after a retry", t["invoiceId"], "Agent", int(time.time() * 1000))
-    ws.version, ws.updated_at, ws.data = ws.version + 1, now_iso(), data
+    store.save(db, ws, data)
     db.commit()
     return data, ws.version, [toast] if toast else [], m["delivery"]["status"]
