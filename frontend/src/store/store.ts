@@ -910,6 +910,30 @@ ${t.counterpartName.split(' ')[0]}`;
       reject: viaServer('reject', (id, reason) => decide(id, { action: 'reject', reason })),
       override: viaServer('override', (id, alt, reason) => decide(id, { action: 'override', alt, reason })),
       notDuplicate: viaServer('notDuplicate', (id, reason) => decide(id, { action: 'not_duplicate', reason })),
+      uploadDocument: viaServer('uploadDocument', async (blob, name, typeHint) => {
+        const r = await v1.uploadDocument(blob, name, typeHint);
+        if (r.data && r.version !== undefined) {
+          get().hydrate(r.data, r.version);
+          set((s) => {
+            for (const t of r.toasts ?? []) pushToast(s, t.tone, t.title, t.message);
+          });
+        }
+        return r.id;
+      }),
+      confirmDocument: viaServer('confirmDocument', async (id, form) => {
+        try {
+          const r = await api.confirmDocument(id, { ...form, lines: form.lines.map((l) => ({ description: l.description, qty: Number(l.qty) || 0, unitPrice: Number(l.unitPrice) || 0 })) });
+          get().hydrate(r.data, r.version);
+          set((s) => {
+            for (const t of r.toasts) pushToast(s, t.tone, t.title, t.message);
+          });
+          return { ok: r.ok, invoiceId: r.invoiceId };
+        } catch (e) {
+          set((s) => pushToast(s, 'error', 'Could not confirm', (e as Error).message));
+          return { ok: false };
+        }
+      }),
+      discardDocument: viaServer('discardDocument', (id, reason) => void runRemote(() => api.discardDocument(id, reason))),
       regenerateDraft: viaServer('regenerateDraft', (id) => void runRemote(() => api.resetDraft(id))),
       updateSettings: viaServer('updateSettings', (patch, label) => void runRemote(() => api.putSettings({ ...patch, label }))),
       updateTemplate: viaServer('updateTemplate', (key, tpl) => void runRemote(() => api.putTemplate(key, tpl))),

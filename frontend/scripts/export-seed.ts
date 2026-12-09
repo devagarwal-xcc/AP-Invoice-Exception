@@ -130,4 +130,57 @@ const actionGolden = SC.map((sc) => {
 });
 console.log('wrote', write('tests/golden/actions_golden.json', { now, scenarios: actionGolden }));
 
+// ---- Documents: confirm / discard through the real store (local mode), fixed clock ----
+type DocScenario = { name: string; blocked?: boolean; docs: unknown[]; deletePos?: string[]; deleteGrns?: string[]; steps: { action: 'confirm' | 'discard'; id: string; form?: unknown; reason?: string }[] };
+const X = invs.find((i) => i.status === 'Exception' && i.poNo && !i.humanLocked && !i.awaitingReply && state.grns[i.poNo!] && state.pos[i.poNo!])!;
+const XP = state.pos[X.poNo!];
+const GP = Object.values(state.grns).find((g) => state.pos[g.poNo] && g.poNo !== X.poNo)!;
+const GPO = state.pos[GP.poNo];
+const mkDoc = (id: string, type: string, extra: Record<string, unknown> = {}, ex: Record<string, unknown> = {}) => ({ id, type, status: 'needs_review', fileName: id + '.pdf', mime: 'application/pdf', size: 1000, sha256: 'x'.repeat(8) + id, uploadedBy: 'Priya Sharma', uploadedAt: now - 5000, extraction: { ok: true, confidence: 92, message: 'm', fields: {}, fieldConfidence: {}, ...ex }, ...extra });
+const mkForm = (o: Record<string, unknown>) => ({ type: 'invoice', vendorId: '', newVendor: { name: '', currency: 'USD', email: '' }, number: '', poNo: '', date: '2026-03-05', receivedBy: '', currency: 'USD', terms: 'Net 30', taxRate: 0, requester: '', source: 'Manual upload', lines: [], edited: [], ...o });
+const poLines = (po: typeof XP) => po.lines.map((l) => ({ description: l.description, qty: l.qty, unitPrice: l.unitPrice }));
+const DS: DocScenario[] = [
+  { name: 'po_confirmed_links_waiting_grn_and_rechecks', docs: [mkDoc('DOC-0001', 'po'), mkDoc('DOC-0002', 'grn', { status: 'waiting', poNo: X.poNo, note: 'Waiting for ' + X.poNo })], deletePos: [X.poNo!], deleteGrns: [X.poNo!],
+    steps: [{ action: 'confirm', id: 'DOC-0001', form: mkForm({ type: 'po', vendorId: XP.vendorId, number: X.poNo, requester: XP.requester, lines: poLines(XP), edited: ['number'] }) }] },
+  { name: 'grn_links_and_rechecks', docs: [mkDoc('DOC-0001', 'grn')], deleteGrns: [X.poNo!],
+    steps: [{ action: 'confirm', id: 'DOC-0001', form: mkForm({ type: 'grn', number: 'GRN-9100', poNo: ' ' + X.poNo!.toLowerCase(), receivedBy: 'Dock team', lines: X.lines.map((l) => ({ description: l.description, qty: l.qty, unitPrice: 0 })) }) }] },
+  { name: 'grn_waiting_for_po', docs: [mkDoc('DOC-0001', 'grn')], steps: [{ action: 'confirm', id: 'DOC-0001', form: mkForm({ type: 'grn', number: 'GRN-9101', poNo: 'PO-9999', lines: [{ description: 'Widgets', qty: 4, unitPrice: 0 }] }) }] },
+  { name: 'grn_second_partial_receipt', docs: [mkDoc('DOC-0001', 'grn')], steps: [{ action: 'confirm', id: 'DOC-0001', form: mkForm({ type: 'grn', number: 'GRN-9102', poNo: GP.poNo, lines: [{ description: GP.lines[0].description.toUpperCase(), qty: 1, unitPrice: 0 }, { description: 'Extra thing', qty: 2, unitPrice: 0 }] }) }] },
+  { name: 'invoice_matched', docs: [mkDoc('DOC-0001', 'invoice', {}, { fields: { total: 0 } })], steps: [{ action: 'confirm', id: 'DOC-0001', form: mkForm({ type: 'invoice', vendorId: GPO.vendorId, number: 'NEW-001', poNo: GPO.no, requester: GPO.requester, lines: GP.lines.map((gl) => ({ description: gl.description, qty: gl.qtyReceived, unitPrice: GPO.lines.find((p) => p.description === gl.description)?.unitPrice ?? 1 })) }) }] },
+  { name: 'invoice_missing_po', docs: [mkDoc('DOC-0001', 'invoice')], steps: [{ action: 'confirm', id: 'DOC-0001', form: mkForm({ type: 'invoice', vendorId: XP.vendorId, number: 'NEW-002', requester: 'Sophie Martin', currency: 'EUR', taxRate: 19, lines: [{ description: 'Consulting day', qty: 3, unitPrice: 1200 }] }) }] },
+  { name: 'invoice_new_vendor_low_ocr', docs: [mkDoc('DOC-0001', 'invoice', {}, { ok: true, confidence: 60 })], steps: [{ action: 'confirm', id: 'DOC-0001', form: mkForm({ type: 'invoice', vendorId: '__new__', newVendor: { name: 'Zed Supplies Ltd', currency: 'EUR', email: 'z@zed.com' }, number: 'ZED-7', currency: 'EUR', terms: '2/10 Net 30', taxRate: 7.5, requester: 'Marcus Lee', lines: [{ description: 'Item A', qty: 2, unitPrice: 10.555 }, { description: 'Item B', qty: 1, unitPrice: 99 }] }) }] },
+  { name: 'invoice_same_number_is_duplicate', docs: [mkDoc('DOC-0001', 'invoice')], steps: [{ action: 'confirm', id: 'DOC-0001', form: mkForm({ type: 'invoice', vendorId: X.vendorId, number: X.vendorRef, poNo: X.poNo, requester: X.requester, lines: X.lines.map((l) => ({ description: l.description, qty: l.qty, unitPrice: l.unitPrice })) }) }] },
+  { name: 'discard_with_reason', docs: [mkDoc('DOC-0001', 'invoice')], steps: [{ action: 'discard', id: 'DOC-0001', reason: 'Wrong file' }] },
+  { name: 'discard_without_reason', docs: [mkDoc('DOC-0001', 'po')], steps: [{ action: 'discard', id: 'DOC-0001', reason: '' }] },
+  { name: 'blocked_blank_line_among_several', blocked: true, docs: [mkDoc('DOC-0001', 'invoice')], steps: [{ action: 'confirm', id: 'DOC-0001', form: mkForm({ type: 'invoice', vendorId: XP.vendorId, number: 'B-1', lines: [{ description: 'x', qty: 1, unitPrice: 1 }, { description: '  ', qty: 1, unitPrice: 1 }] }) }] },
+  { name: 'blocked_invoice_without_number', blocked: true, docs: [mkDoc('DOC-0001', 'invoice')], steps: [{ action: 'confirm', id: 'DOC-0001', form: mkForm({ type: 'invoice', vendorId: XP.vendorId, number: '', lines: [{ description: 'x', qty: 1, unitPrice: 1 }] }) }] },
+  { name: 'blocked_po_already_exists', blocked: true, docs: [mkDoc('DOC-0001', 'po')], steps: [{ action: 'confirm', id: 'DOC-0001', form: mkForm({ type: 'po', vendorId: XP.vendorId, number: XP.no, requester: XP.requester, lines: poLines(XP) }) }] },
+  { name: 'blocked_grn_without_po_number', blocked: true, docs: [mkDoc('DOC-0001', 'grn')], steps: [{ action: 'confirm', id: 'DOC-0001', form: mkForm({ type: 'grn', number: 'GRN-1', poNo: '', lines: [{ description: 'x', qty: 1, unitPrice: 0 }] }) }] },
+];
+const docGolden: unknown[] = [];
+for (const sc of DS) {
+  const base = structuredClone(pickPersisted(state));
+  for (const p of sc.deletePos ?? []) delete base.pos[p];
+  for (const p of sc.deleteGrns ?? []) delete base.grns[p];
+  base.documents = structuredClone(sc.docs) as typeof base.documents;
+  useStore.getState().hydrate(structuredClone(base), 1);
+  useStore.setState({ role: 'clerk', toasts: [] });
+  const st = useStore.getState();
+  const results: unknown[] = [];
+  for (const step of sc.steps) results.push(step.action === 'confirm' ? await st.confirmDocument(step.id, step.form as never) : st.discardDocument(step.id, step.reason ?? ''));
+  const after = useStore.getState();
+  const diff = <T extends { id: string }>(a: T[], b: T[]) => a.filter((x) => js(x) !== js(b.find((y) => y.id === x.id)));
+  const diffMap = (a: Record<string, unknown>, b: Record<string, unknown>) => Object.fromEntries(Object.entries(a).filter(([k, v]) => js(v) !== js(b[k])));
+  const seen = (arr: { id: string }[]) => new Set(arr.map((x) => x.id));
+  const bA = seen(base.audit), bF = seen(base.feed), bN = seen(base.notifications);
+  docGolden.push({
+    name: sc.name, blocked: !!sc.blocked, docs: sc.docs, deletePos: sc.deletePos ?? [], deleteGrns: sc.deleteGrns ?? [], steps: sc.steps, results,
+    changedDocs: diff(after.documents, base.documents), changedInvoices: diffMap(after.invoices, base.invoices), changedPos: diffMap(after.pos, base.pos), changedGrns: diffMap(after.grns, base.grns),
+    changedVendors: diffMap(after.vendors, base.vendors), changedVendorMeta: diffMap(after.catalog.vendorMeta, base.catalog.vendorMeta), counters: after.counters,
+    newAudit: stripIds(after.audit.filter((a) => !bA.has(a.id))), newFeed: stripIds(after.feed.filter((f) => !bF.has(f.id))), newNotifications: stripIds(after.notifications.filter((n) => !bN.has(n.id))),
+    toasts: after.toasts.map((t) => [t.tone, t.title, t.message ?? null]),
+  });
+}
+console.log('wrote', write('tests/golden/documents_golden.json', { now, scenarios: docGolden }));
+
 console.log('wrote', write('tests/golden/engine_golden.json', { now, classify: classifyGolden, scenarios, assistant }));

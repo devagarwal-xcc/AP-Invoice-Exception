@@ -60,7 +60,9 @@ Errors always look like `{"error": "message", "code"?: "..."}`.
 | `/invoices/{id}/draft-resets` | `POST` (clerk/manager) | Restore the agent's draft |
 | `/catalog` | `GET` | |
 | `/assistant/query?q=` | `GET` (clerk/manager) | Invoice assistant: status, diagnosis, next step and latest buyer/supplier updates for an invoice or PO number. Read-only, deterministic, from stored data |
-| `/documents?name=&hint=` | `POST` (clerk/manager) | Raw file bytes (PDF/PNG/JPG, 20 MB; extension and file signature must agree). Stores the file, reads it with PyMuPDF then OCR, returns fields, per-field confidence, and the method per page/field |
+| `/documents?name=&hint=` | `POST` (clerk/manager) | Raw file bytes (PDF/PNG/JPG, 20 MB; extension and file signature must agree). Stores the file, reads it with PyMuPDF then OCR, registers it in the workspace review list (audited), returns fields, per-field confidence, method per page/field, plus the new workspace |
+| `/documents/{id}/confirmations` | `POST` (clerk/manager) | Confirm a reviewed document (the form is re-validated server-side): creates the PO / GRN / invoice, links by PO number, merges partial receipts, re-checks waiting invoices and runs the agent on a new invoice. 422 with the reasons, 409 if not awaiting review |
+| `/documents/{id}/discards` | `POST` (clerk/manager) | Discard with a reason |
 | `/documents/{id}/file` | `GET` | Original file |
 | `GET /api/health` | `GET` (public, not versioned) | |
 
@@ -90,7 +92,7 @@ tests/           pytest (in-memory SQLite)
 
 ## Rules engine and parity tests
 
-`app/domain` is a Python port of the browser's agent rules. `tests/test_engine_parity.py` requires it to reproduce the TypeScript results exactly: all 50 seeded classifications, five rule-change scenarios (audit text and feed entries included), 25 assistant answers and 25 human-decision scenarios run through the real store with a fixed clock (`test_actions_parity.py`), from golden data written by `npm run seed:export` in `frontend/` (regenerate seed and golden together, always).
+`app/domain` is a Python port of the browser's agent rules. `tests/test_engine_parity.py` requires it to reproduce the TypeScript results exactly: all 50 seeded classifications, five rule-change scenarios (audit text and feed entries included), 25 assistant answers and 25 human-decision scenarios and 14 document confirm/discard scenarios, all run through the real store with a fixed clock (`test_actions_parity.py`, `test_documents_parity.py`), from golden data written by `npm run seed:export` in `frontend/` (regenerate seed and golden together, always).
 
 ## Seed data
 
@@ -99,6 +101,6 @@ tests/           pytest (in-memory SQLite)
 ## Known gaps
 
 - The workspace is still one versioned JSON document that the web app saves whole (and the agent rules still run in the browser). Real tables, per-record writes and a server-side matching engine are the next phases (see CLAUDE.md). Until then a requester can read the whole workspace through `/workspace`.
-- Still in the browser (saved through `PUT /workspace`): processing a new invoice (demo), simulated supplier/requester replies, follow-ups, document confirm/discard and PO linking, notification read-state, and draft keystroke edits. Because the workspace save still exists, a determined user could write decisions through it; it goes away when those last flows move to the server.
+- Still in the browser (saved through `PUT /workspace`): processing a new invoice (demo), simulated supplier/requester replies and follow-ups, notification read-state, and draft keystroke edits. Because the workspace save still exists, a determined user could write decisions through it; it goes away when those last flows move to the server.
 - RapidOCR needs a Python version ONNX Runtime supports (3.9-3.13). On 3.14+ it cannot install: scans fall back to manual entry. Extraction runs inside the request (a job queue is planned).
 - LLM and Gmail adapters are not built yet; `.env` already has their slots.

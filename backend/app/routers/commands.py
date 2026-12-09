@@ -6,6 +6,8 @@ POST /invoices/{id}/actions      approve | send | escalate | hold | release | re
 POST /invoices/bulk-actions      approve several at once
 PATCH /invoices/{id}/draft       edit the draft email (marks it edited)
 POST /invoices/{id}/draft-resets restore the agent's draft
+POST /documents/{id}/confirmations confirm a reviewed document: creates the PO / GRN / invoice, links by PO number, re-checks waiting invoices
+POST /documents/{id}/discards    discard a document with a reason
 PUT  /settings                   manager: change rules, re-evaluate open invoices
 PUT  /settings/templates/{key}   manager: change an email template, refresh open drafts
 """
@@ -16,11 +18,11 @@ from typing import Annotated, Any, Callable, Literal
 from fastapi import APIRouter
 
 from ..deps import DB, STAFF, CurrentUser, require_roles
-from ..domain import actions
+from ..domain import actions, documents as docs
 from ..domain.actions import ActionError, make_ctx
 from ..errors import ApiError
 from ..models import User, now_iso
-from ..schemas import BulkAction, DraftPatch, InvoiceAction, SettingsPatch, TemplateIn
+from ..schemas import BulkAction, DiscardIn, DocForm, DraftPatch, InvoiceAction, SettingsPatch, TemplateIn
 from .workspace import get_ws
 
 router = APIRouter(tags=["commands"])
@@ -90,3 +92,13 @@ def update_template(key: Literal["price", "qty", "grn", "po", "duplicate"], body
         return {"refreshed": actions.update_template(ctx, key, body.model_dump(), now)}
 
     return run(db, manager, go)
+
+
+@router.post("/documents/{doc_id}/confirmations", status_code=201, dependencies=[STAFF])
+def confirm_document(doc_id: str, body: DocForm, db: DB, user: CurrentUser):
+    return run(db, user, lambda ctx, data, now: docs.confirm_document(ctx, doc_id, body.model_dump(), now))
+
+
+@router.post("/documents/{doc_id}/discards", status_code=201, dependencies=[STAFF])
+def discard_document(doc_id: str, body: DiscardIn, db: DB, user: CurrentUser):
+    return run(db, user, lambda ctx, data, now: docs.discard_document(ctx, doc_id, body.reason.strip(), now))

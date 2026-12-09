@@ -4,8 +4,10 @@ POST /documents?name=&hint=   validate, store, hash, extract (PyMuPDF -> OCR) (2
 GET  /documents/{id}/file     download the original
 GET  /samples, /samples/{f}   sample documents (none bundled)
 """
+import copy
 import hashlib
 import re
+import time
 from typing import Annotated
 
 from fastapi import APIRouter, Query, Request, Response
@@ -17,7 +19,9 @@ from ..config import settings
 from ..deps import DB, STAFF, CurrentUser, require_roles
 from ..errors import ApiError
 from ..extraction import read_document
-from ..models import Document, User
+from ..domain.actions import make_ctx
+from ..domain.documents import register_upload
+from ..models import Document, User, now_iso
 from ..ocr import get_ocr_engine
 from ..storage import get_storage
 from .workspace import get_ws
@@ -77,8 +81,17 @@ async def upload_document(
         db.rollback()
         raise ApiError(503, "The file could not be stored. Try again.")
     audit.log(db, actor_id=user.id, actor_name=user.name, action="document_upload", entity_type="document", entity_id=doc.id, detail=f"{name} ({len(data)} bytes)")
+    # Register the file in the shared workspace's review list (atomically with the document row).
+    ws = get_ws(db, lock=True)
+    wdata = copy.deepcopy(ws.data)
+    ctx = make_ctx(wdata, user.name, user.role)
+    kind = hint or extraction.get("detectedType") or "invoice"
+    now = int(time.time() * 1000)
+    record = register_upload(ctx, doc.id, {"fileName": name, "mime": doc.mime, "size": doc.size, "sha256": sha}, kind, extraction, dup.id if dup else None, now)
+    ws.version, ws.updated_at, ws.data = ws.version + 1, now_iso(), wdata
     db.commit()
-    return {"id": doc.id, "fileName": name, "mime": doc.mime, "size": doc.size, "sha256": sha, "duplicateOf": dup.id if dup else None, "extraction": extraction}
+    return {"id": doc.id, "fileName": name, "mime": doc.mime, "size": doc.size, "sha256": sha, "duplicateOf": dup.id if dup else None, "extraction": extraction,
+            "document": record, "version": ws.version, "data": wdata, "toasts": ctx["toasts"]}
 
 
 @router.get("/documents/{doc_id}/file")

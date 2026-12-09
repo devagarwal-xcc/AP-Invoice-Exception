@@ -96,3 +96,38 @@ class DraftPatch(BaseModel):
     cc: str | None = Field(None, max_length=300)
     subject: str | None = Field(None, max_length=300)
     body: str | None = Field(None, max_length=10000)
+
+
+class NewVendor(BaseModel):
+    name: str = Field("", max_length=200)
+    currency: Literal["USD", "EUR", "GBP"] = "USD"
+    email: str = Field("", max_length=300)
+
+
+class FormLine(BaseModel):
+    description: str = Field(max_length=500)
+    qty: float
+    unitPrice: float
+
+
+class DocForm(BaseModel):
+    """What the reviewer confirmed on the review screen (the server re-validates it)."""
+
+    type: Literal["invoice", "po", "grn"]
+    vendorId: str = Field("", max_length=64)
+    newVendor: NewVendor = NewVendor()
+    number: str = Field("", max_length=100)
+    poNo: str = Field("", max_length=100)
+    date: str = Field("", max_length=10)
+    receivedBy: str = Field("", max_length=200)
+    currency: Literal["USD", "EUR", "GBP"] = "USD"
+    terms: str = Field("Net 30", max_length=50)
+    taxRate: float = Field(0, ge=0, le=100)
+    requester: str = Field("", max_length=200)
+    source: str = Field("Manual upload", max_length=100)
+    lines: list[FormLine] = Field(max_length=200)
+    edited: list[str] = Field([], max_length=50)
+
+
+class DiscardIn(BaseModel):
+    reason: str = Field("", max_length=500)

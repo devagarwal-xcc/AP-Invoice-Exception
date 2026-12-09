@@ -31,7 +31,7 @@ Backend (from `backend/`, venv at `.venv`):
 uvicorn app.main:app --reload --port 4000     # docs at /api/docs
 docker compose up -d                          # (repo root) PostgreSQL + MinIO; set DATABASE_URL in .env to use it
 python -m app.migrate                         # apply migrations (also runs at startup)
-pytest                                        # in-memory SQLite + fake OCR, 80 tests
+pytest                                        # in-memory SQLite + fake OCR, 98 tests
 ```
 
 Frontend (from `frontend/`):
@@ -78,7 +78,7 @@ The agent rules exist in TypeScript (`frontend/src/agent/engine.ts`, `store/ops.
 | 1 | Identity and access: revocable + expiring sessions, audit log, lockout, role gating | done |
 | 2 | Extraction: PyMuPDF -> OCR cascade, per-page/field method, magic-byte checks, hash reuse | done (RapidOCR untested on a real scan: needs Python <= 3.13) |
 | 3 | Real tables for vendors/POs/GRNs/invoices/threads/exceptions/settings; frontend per-record calls | next |
-| 4 | Server-side matching, duplicate detection, classification, agent runner, assistant; **human decisions as server commands** (approve/send/escalate/hold/release/reject/override/not-duplicate, draft reset, bulk, rule + template changes) under the real session role; frontend wired to them ("server mode") | done, parity-tested (25 decision scenarios). Still local: new-invoice demo, simulated replies/follow-ups, document confirm/discard + PO linking, draft keystrokes |
+| 4 | Server-side matching, duplicate detection, classification, agent runner, assistant; **human decisions as server commands** (approve/send/escalate/hold/release/reject/override/not-duplicate, draft reset, bulk, rule + template changes) under the real session role; frontend wired to them ("server mode") | done, parity-tested (25 decision scenarios). Documents too: upload registers in the workspace, confirm/discard + PO linking + late-arrival re-checks are server commands (14 parity scenarios). Still local: new-invoice demo, simulated replies/follow-ups, draft keystrokes, notification read-state |
 | 5 | LLM gateway (Claude) | needs `ANTHROPIC_API_KEY` |
 | 6 | Communication: Gmail draft/send/reply, follow-ups, job queue | needs Gmail credentials |
 | 7 | Exception queue, reports, dashboard metrics, assistant endpoint, SSE | planned |
@@ -93,3 +93,4 @@ Work happens on branch `feature/fastapi-backend`; nothing is pushed to `main`.
 - 2026-12-09: Phases 0-2 on `feature/fastapi-backend`: .env + docker-compose + Alembic + storage adapter; audit log, session expiry, sign-in lockout, requester gating; PyMuPDF/OCR extraction cascade. 30 pytest tests pass; verified a real server boot with startup migrations and a real PDF upload.
 - 2026-12-09: Phase 4a: Python rules engine, agent runner and assistant, parity-tested against golden TS output (50 classifications, 5 rule scenarios, 25 assistant answers); manager-only settings enforced server-side (`PUT /settings`, and via `PUT /workspace`); `GET /assistant/query`. 45 tests pass.
 - 2026-12-09: Phase 4c: human decisions are server commands (real role from the session, row-locked, audited); store wired to them; verified in a real browser (clerk approves in the UI, audit shows the clerk). Known prototype strings kept for parity: escalation text names Daniel Weber, and the escalation target is not yet a configurable manager. 80 tests pass.
+- 2026-12-09: Phase 4e: documents: upload registers in the workspace (audited), `POST /documents/{id}/confirmations|discards` replace the browser logic (form re-validated server-side). Verified in a real browser: upload a PDF, confirm on the review screen, invoice created and matched. 98 tests pass.

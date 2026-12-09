@@ -161,3 +161,76 @@ def test_s3_storage_backend_roundtrip(client, clerk):
     doc_id = post(client, clerk, "inv.pdf", pdf).json()["id"]
     assert ("bkt", f"documents/{doc_id}") in s3.objs
     assert client.get(f"/api/v1/documents/{doc_id}/file", headers=clerk).content == pdf
+
+
+def ws(client, h):
+    return client.get("/api/v1/workspace", headers=h).json()
+
+
+def upload(client, h, name, lines):
+    return post(client, h, name, text_pdf(lines)).json()
+
+
+def form(**o):
+    return {"type": "invoice", "vendorId": "", "number": "", "poNo": "", "date": "2026-03-05", "currency": "USD", "terms": "Net 30", "taxRate": 0,
+            "requester": "", "source": "Manual upload", "lines": [], "edited": [], **o}
+
+
+def test_upload_registers_the_document_in_the_workspace(client, clerk):
+    before = ws(client, clerk)
+    r = upload(client, clerk, "inv.pdf", INVOICE)
+    assert r["document"]["status"] == "needs_review" and r["document"]["type"] == "invoice" and r["document"]["uploadedBy"] == "Priya Sharma"
+    assert r["version"] == before["version"] + 1 and r["data"]["documents"][0]["id"] == r["id"]
+    after = ws(client, clerk)["data"]
+    assert after["documents"][0]["extraction"]["fields"]["number"] == "INV-2999"
+    assert any(a["invoiceId"] == r["id"] and a["action"] == "Document uploaded" and a["actor"] == "Priya Sharma" for a in after["audit"])
+    same = text_pdf(INVOICE)
+    first = post(client, clerk, "one.pdf", same).json()
+    dup = post(client, clerk, "two.pdf", same).json()
+    assert dup["duplicateOf"] == first["id"] and dup["toasts"][0]["title"] == "Duplicate file"
+    assert post(client, clerk, "g.pdf", text_pdf(["Goods Receipt Note", "GRN-5001", "PO-7741"]), hint="grn").json()["document"]["type"] == "grn"
+
+
+def test_confirming_an_invoice_creates_it_and_runs_the_agent(client, clerk):
+    data = ws(client, clerk)["data"]
+    po = next(p for p in data["pos"].values() if p["no"] in data["grns"])
+    doc = upload(client, clerk, "inv.pdf", INVOICE)["id"]
+    lines = [{"description": l["description"], "qty": g["qtyReceived"], "unitPrice": l["unitPrice"]} for l in po["lines"] for g in data["grns"][po["no"]]["lines"] if g["description"] == l["description"]]
+    r = client.post(f"/api/v1/documents/{doc}/confirmations", json=form(vendorId=po["vendorId"], number="NEW-1", poNo=po["no"], requester=po["requester"], lines=lines), headers=clerk)
+    assert r.status_code == 201, r.text
+    body = r.json()
+    inv = body["data"]["invoices"][body["invoiceId"]]
+    assert inv["vendorRef"] == "NEW-1" and inv["status"] == "Matched" and inv["cls"] is not None
+    d = next(x for x in body["data"]["documents"] if x["id"] == doc)
+    assert d["status"] == "linked" and d["recordRef"] == body["invoiceId"] and d["confirmedBy"] == "Priya Sharma"
+    assert ws(client, clerk)["data"]["invoices"][body["invoiceId"]]["id"] == body["invoiceId"]  # stored
+    assert client.post(f"/api/v1/documents/{doc}/confirmations", json=form(vendorId=po["vendorId"], number="NEW-1", lines=lines), headers=clerk).status_code == 409
+
+
+def test_late_po_links_the_waiting_receipt_and_rechecks_the_invoice(client, clerk):
+    data = ws(client, clerk)["data"]
+    inv = next(i for i in data["invoices"].values() if i["status"] == "Exception" and i.get("poNo") and not i.get("humanLocked") and not i.get("awaitingReply") and i["poNo"] in data["grns"])
+    po = data["pos"][inv["poNo"]]
+    grn_doc, po_doc = upload(client, clerk, "g.pdf", ["Goods Receipt Note", "GRN-5002"])["id"], upload(client, clerk, "p.pdf", ["Purchase Order", "PO No: X"])["id"]
+    glines = [{"description": l["description"], "qty": 1, "unitPrice": 0} for l in po["lines"]]
+    other = "PO-9876"
+    r = client.post(f"/api/v1/documents/{grn_doc}/confirmations", json=form(type="grn", number="GRN-5002", poNo=other, lines=glines), headers=clerk)
+    assert next(d for d in r.json()["data"]["documents"] if d["id"] == grn_doc)["status"] == "waiting"
+    r = client.post(f"/api/v1/documents/{po_doc}/confirmations", json=form(type="po", vendorId=po["vendorId"], number=other, requester=po["requester"],
+                                                                         lines=[{"description": l["description"], "qty": l["qty"], "unitPrice": l["unitPrice"]} for l in po["lines"]]), headers=clerk)
+    docs = {d["id"]: d for d in r.json()["data"]["documents"]}
+    assert r.status_code == 201 and docs[grn_doc]["status"] == "linked" and docs[po_doc]["status"] == "linked" and other in r.json()["data"]["pos"]
+
+
+def test_confirm_validation_discard_and_roles(client, clerk, buyer):
+    doc = upload(client, clerk, "inv.pdf", INVOICE)["id"]
+    r = client.post(f"/api/v1/documents/{doc}/confirmations", json=form(lines=[{"description": "x", "qty": 1, "unitPrice": 1}]), headers=clerk)
+    assert r.status_code == 422 and "Enter the invoice number" in r.json()["error"]
+    assert client.post(f"/api/v1/documents/{doc}/confirmations", json=form(date="03/05/2026", number="A", vendorId="acme", lines=[{"description": "x", "qty": 1, "unitPrice": 1}]), headers=clerk).status_code == 422
+    assert client.post("/api/v1/documents/DOC-9999/confirmations", json=form(), headers=clerk).status_code in (404, 422)
+    assert client.post(f"/api/v1/documents/{doc}/confirmations", json=form(), headers=buyer).status_code == 403
+    assert client.post(f"/api/v1/documents/{doc}/discards", json={"reason": "no"}, headers=buyer).status_code == 403
+    r = client.post(f"/api/v1/documents/{doc}/discards", json={"reason": "Wrong file"}, headers=clerk)
+    d = next(x for x in r.json()["data"]["documents"] if x["id"] == doc)
+    assert r.status_code == 201 and d["status"] == "discarded" and d["note"] == "Wrong file"
+    assert client.post(f"/api/v1/documents/{doc}/discards", json={"reason": "again"}, headers=clerk).status_code == 409

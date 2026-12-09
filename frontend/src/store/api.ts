@@ -34,6 +34,8 @@ export const api = {
   bulkApprove: (invoiceIds: string[]) => post<CommandResult>('/v1/invoices/bulk-actions', { action: 'approve', invoiceIds }),
   resetDraft: (id: string) => post<CommandResult>(`/v1/invoices/${encodeURIComponent(id)}/draft-resets`),
   putSettings: (patch: Record<string, unknown>) => post<CommandResult>('/v1/settings', patch, 'PUT'),
+  confirmDocument: (id: string, form: unknown) => post<CommandResult & { ok: boolean; invoiceId?: string }>(`/v1/documents/${encodeURIComponent(id)}/confirmations`, form),
+  discardDocument: (id: string, reason: string) => post<CommandResult>(`/v1/documents/${encodeURIComponent(id)}/discards`, { reason }),
   putTemplate: (key: string, tpl: { name: string; subject: string; body: string }) => post<CommandResult>(`/v1/settings/templates/${key}`, tpl, 'PUT'),
   getState: () => call<StateResponse>('/v1/workspace'),
   getVersion: () => call<{ version: number; updatedAt: string }>('/v1/workspace/version'),
@@ -60,6 +62,11 @@ export interface UploadedDocument {
   sha256: string;
   duplicateOf?: string;
   extraction: import('../types').Extraction;
+  /** Set by the backend: the review-list entry plus the new workspace (the upload is registered server-side). */
+  document?: import('../types').DocRecord;
+  version?: number;
+  data?: PersistedData;
+  toasts?: CommandResult['toasts'];
 }
 
 export const v1 = {
