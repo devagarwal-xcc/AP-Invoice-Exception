@@ -36,11 +36,15 @@ uvicorn app.main:app --reload --port 4000
 
 Never put keys in the frontend or in git.
 
+## Running everything in containers
+
+`docker compose --profile app up -d --build` starts PostgreSQL, MinIO, the backend (image from `backend/Dockerfile`, Python 3.12, non-root, health-checked) and the web app (nginx serving the built frontend and proxying `/api` to the backend, with the live-update stream unbuffered) on http://localhost:8080. Secrets and keys still come from `backend/.env`; the database and storage hosts are overridden for the container network. `docker compose down` removes the containers but keeps the data volumes (`-v` deletes them). CI (`.github/workflows/ci.yml`) runs the backend tests on SQLite and PostgreSQL, the frontend typecheck/smoke/build, and builds both images.
+
 ## Production
 
 Set `APP_ENV=production`. The server then **refuses to start** unless `MANAGER_SIGNUP_CODE` is a non-default secret of 12+ characters, `CORS_ORIGINS` lists real origins (no `*`), `MAIL_WEBHOOK_SECRET` (if set) is 16+ characters, and `MAIL_PROVIDER` is not `fake`. In production the demo accounts are not created (`SEED_DEMO_USERS` overrides) and `/api/docs` is off. Use `pip install -r requirements.lock` for the exact tested versions.
 
-Every response carries `X-Request-ID` (a caller's id is kept if well-formed; it is also in 413/500 error bodies), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and `Cache-Control: no-store` for API data. JSON bodies are capped at 1 MB (uploads 20 MB), chunked bodies included. An unexpected error is a JSON 500 with the request id and no internals. Downloaded originals are served with `Content-Security-Policy: sandbox`. Sign-in costs the same for unknown and known emails, 5 failures lock a client+email for 15 minutes (the lockout is audited), and sign-ups are limited per address.
+Every response carries `X-Request-ID` (a caller's id is kept if well-formed; it is also in 413/500 error bodies), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and `Cache-Control: no-store` for API data. JSON bodies are capped at 1 MB (uploads 20 MB), chunked bodies included. The database pool tests connections before use (`pool_pre_ping`), so a database restart heals without restarting the API. An unexpected error is a JSON 500 with the request id and no internals. Downloaded originals are served with `Content-Security-Policy: sandbox`. Sign-in costs the same for unknown and known emails, 5 failures lock a client+email for 15 minutes (the lockout is audited), and sign-ups are limited per address.
 
 ## API (all under `/api/v1`, JSON, `Authorization: Bearer <token>` except where noted)
 
@@ -67,7 +71,8 @@ Errors always look like `{"error": "message", "code"?: "..."}`.
 | `/vendors`, `/vendors/{id}` | `GET` | |
 | `/purchase-orders`, `/purchase-orders/{no}` | `GET` | |
 | `/goods-receipts`, `/goods-receipts/{po_no}` | `GET` | Keyed by PO number |
-| `/invoices?status=&vendorId=`, `/invoices/{id}` | `GET` | Detail includes vendor, PO, GRN, threads, audit |
+| `/invoices?status=&vendorId=&limit=&offset=`, `/invoices/{id}` | `GET` | Newest first, paged (default 100, max 1000; total in `X-Total-Count`); real SQL on indexed columns. Detail includes vendor, PO, GRN, threads, audit |
+| `/reports/invoices/{id}` | `GET` (clerk/manager) | The full story of one invoice: source documents (with extraction method), matching, the agent's reasoning, communications, audit trail, resolution, timeline |
 | `/threads?invoiceId=`, `/audit-entries?invoiceId=` | `GET` | Staff see all threads; a requester sees only requests addressed to them |
 | `/threads/{id}/follow-ups` | `POST` (clerk/manager) | Send a follow-up on a thread awaiting a reply (continues the same email thread) |
 | `/threads/{id}/replies` | `POST` (requester) | A requester answers a request from inside the app; only for threads addressed to them. The outcome is applied (GRN posted / PO linked, invoice re-matched) |
@@ -139,5 +144,6 @@ tests/           pytest (in-memory SQLite)
 - `AnthropicLlm` is tested against a stub SDK client only (no key yet). Draft rewriting and assistant rephrasing by the model are not built (the doc leaves them optional).
 - OCR runs on Python 3.12 (RapidOCR needs 3.9-3.13; on 3.14+ it cannot install and scans fall back to manual entry, which is also what happens whenever the engine is unavailable). It is tested on degraded synthetic scans (rotated, blurred, noisy; image and scanned PDF), not yet on a corpus of real supplier documents: accuracy on those is unmeasured. OCR can misread a letter (a near-match supplier name is recovered, `fuzzy_supplier`) or fuse table columns, so every OCR field is flagged "check" and the review screen warns when line totals do not add up. Extraction runs inside the request (a job queue is planned).
 - File storage on MinIO is verified for real (`STORAGE_BACKEND=s3`; `S3_TEST_ENDPOINT=http://localhost:9000 pytest tests/test_s3_real.py` runs the adapter against it, and an uploaded document lands in the `ap-documents` bucket). The compose MinIO is **development only**: MinIO stopped publishing public images, so it uses `bitnamilegacy/minio` (a frozen, pinned archive with no security updates). In production use AWS S3, Cloudflare R2 or another managed S3 service and set `S3_ENDPOINT_URL` only for non-AWS ones.
+- The design doc's job queue is not built: extraction runs inside the upload request (OCR is capped, timed out and retried). See `docs/implementation-notes.md` for every place the built system differs from the design document.
 - PostgreSQL 16 is verified: the full suite passes on it, the app runs on it, the end-to-end smoke test passes, and 12 simultaneous commands applied without a lost update (the row lock works).
 - No email verification, MFA or password reset (out of scope in the doc). TLS is the deployment's job. Rate limits are in memory per process (use Redis/Postgres for several workers). No sandboxing of the extraction worker (PyMuPDF/OCR parse untrusted files in the API process; ClamAV scanning is available but optional).

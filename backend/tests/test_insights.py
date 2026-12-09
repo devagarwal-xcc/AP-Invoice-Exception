@@ -69,3 +69,36 @@ def test_event_stream_over_http_needs_sign_in_and_starts_with_the_version(client
         r = client.get("/api/v1/events?limit=1", headers=h)
         assert r.status_code == 200 and r.headers["content-type"].startswith("text/event-stream")
         assert r.text == f'event: version\ndata: {{"version": {v}}}\n\n'
+
+
+def test_the_invoice_report_tells_the_whole_story(client, clerk, buyer):
+    from .test_commands import act
+
+    a, _, _ = finders(ws(client, clerk)["data"])
+    act(client, clerk, a, "approve")  # sends the request email
+    r = client.get(f"/api/v1/reports/invoices/{a}", headers=clerk)
+    assert r.status_code == 200
+    rep = r.json()
+    assert rep["invoice"]["id"] == a and rep["vendor"]["id"] == rep["invoice"].get("vendorId", rep["vendor"]["id"])
+    assert rep["diagnosis"]["exceptionType"] and rep["diagnosis"]["reasoning"] and rep["diagnosis"]["recommendedAction"]
+    assert rep["matching"]["lines"] and {"status", "priceOk", "qtyOk"} <= set(rep["matching"]["lines"][0])
+    assert rep["communications"] and rep["communications"][0]["messages"][-1]["delivery"]["status"] == "sent"
+    assert any(e["action"].startswith("Email sent") for e in rep["auditTrail"]) and rep["auditTrail"] == sorted(rep["auditTrail"], key=lambda x: x["timestamp"])
+    assert rep["timeline"] and [e["at"] for e in rep["timeline"]] == sorted(e["at"] for e in rep["timeline"])
+    assert rep["resolution"]["status"] == "Exception" and (rep["purchaseOrder"] is None) == (rep["invoice"]["poNo"] is None)  # a "Missing PO" invoice has none
+    assert client.get("/api/v1/reports/invoices/INV-0", headers=clerk).status_code == 404
+    assert client.get(f"/api/v1/reports/invoices/{a}", headers=buyer).status_code == 403
+
+
+def test_the_report_lists_the_source_documents_of_a_confirmed_invoice(client, clerk):
+    from .test_documents import INVOICE, post, text_pdf, form
+
+    data = ws(client, clerk)["data"]
+    po = next(p for p in data["pos"].values() if p["no"] in data["grns"])
+    doc = post(client, clerk, "inv.pdf", text_pdf(INVOICE)).json()["id"]
+    lines = [{"description": l["description"], "qty": g["qtyReceived"], "unitPrice": l["unitPrice"]} for l in po["lines"] for g in data["grns"][po["no"]]["lines"] if g["description"] == l["description"]]
+    inv_id = client.post(f"/api/v1/documents/{doc}/confirmations", json=form(vendorId=po["vendorId"], number="RPT-1", poNo=po["no"], requester=po["requester"], lines=lines), headers=clerk).json()["invoiceId"]
+    rep = client.get(f"/api/v1/reports/invoices/{inv_id}", headers=clerk).json()
+    ref = next(d for d in rep["sourceDocuments"] if d["id"] == doc)
+    assert ref["status"] == "linked" and ref["confirmedBy"] == "Priya Sharma" and ref["extraction"]["methods"] == ["text_layer"] and ref["sha256"]
+    assert rep["resolution"]["status"] == "Matched" and any(e["event"] == "received" for e in rep["timeline"])

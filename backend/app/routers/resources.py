@@ -4,9 +4,9 @@ GET /vendors, /vendors/{id}, /purchase-orders, /purchase-orders/{no}, /goods-rec
 GET /invoices?status=&vendorId=, /invoices/{id}, /threads?invoiceId=, /audit-entries?invoiceId=,
 GET /settings, GET /catalog
 """
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query, Response
 
 from ..deps import DB, STAFF, CurrentUser
 from ..errors import ApiError
@@ -86,9 +86,13 @@ def _summary(vendor_names: dict[str, str], i: dict[str, Any]) -> dict[str, Any]:
 
 
 @router.get("/invoices")
-def list_invoices(db: DB, _u: CurrentUser, status: str | None = None, vendorId: str | None = None):
+def list_invoices(db: DB, _u: CurrentUser, response: Response, status: str | None = None, vendorId: str | None = None,
+                  limit: Annotated[int, Query(ge=1, le=1000)] = 100, offset: Annotated[int, Query(ge=0)] = 0):
+    """Newest first. Paged: `limit` (default 100, max 1000) and `offset`; the total is in the X-Total-Count header."""
     names = {v["id"]: v["name"] for v in store.vendors(db)}
-    return [_summary(names, i) for i in store.invoices(db, status, vendorId)]
+    rows, total = store.invoices(db, status, vendorId, limit, offset)
+    response.headers["X-Total-Count"] = str(total)
+    return [_summary(names, i) for i in rows]
 
 
 @router.get("/invoices/{invoice_id}")

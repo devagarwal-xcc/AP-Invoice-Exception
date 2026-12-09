@@ -36,7 +36,31 @@ services:
       timeout: 10s
       retries: 20
       start_period: 60s
+  # The whole app in containers: docker compose --profile app up -d --build   then open http://localhost:8080
+  # (secrets and keys still come from backend/.env; the database and storage hosts below override it for the network).
+  backend:
+    profiles: ["app"]
+    build: ./backend
+    env_file:
+      - path: backend/.env
+        required: false
+    environment:
+      DATABASE_URL: postgresql+psycopg://ap:ap@postgres:5432/ap_exception
+      S3_ENDPOINT_URL: http://minio:9000
+      UPLOAD_DIR: /app/data/uploads
+      CORS_ORIGINS: '["http://localhost:8080"]'
+    depends_on:
+      postgres: {condition: service_healthy}
+    volumes: [appdata:/app/data]
+  web:
+    profiles: ["app"]
+    build: ./frontend
+    environment:
+      BACKEND_URL: http://backend:4000
+    depends_on: [backend]
+    ports: ["8080:80"]
 volumes:
+  appdata:
   clamdata:
   pgdata:
   miniodata:

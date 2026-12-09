@@ -151,13 +151,18 @@ def invoice(db: Session, invoice_id: str) -> Dict | None:
     return row.data if row else None
 
 
-def invoices(db: Session, status: str | None = None, vendor_id: str | None = None) -> list[Dict]:
-    q = select(InvoiceRow).order_by(InvoiceRow.received_at.desc(), InvoiceRow.seq.desc())
+def invoices(db: Session, status: str | None = None, vendor_id: str | None = None, limit: int | None = None, offset: int = 0) -> tuple[list[Dict], int]:
+    """One page of invoices, newest first, and the total number matching (before paging)."""
+    q = select(InvoiceRow)
     if status:
         q = q.where(func.lower(InvoiceRow.status) == status.lower())
     if vendor_id:
         q = q.where(InvoiceRow.vendor_id == vendor_id)
-    return [r.data for r in db.scalars(q)]
+    total = db.scalar(select(func.count()).select_from(q.subquery())) or 0
+    q = q.order_by(InvoiceRow.received_at.desc(), InvoiceRow.seq.desc()).offset(offset)
+    if limit is not None:
+        q = q.limit(limit)
+    return [r.data for r in db.scalars(q)], total
 
 
 def count_invoices(db: Session) -> int:

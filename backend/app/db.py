@@ -13,7 +13,8 @@ if settings.database_url.startswith("sqlite"):
     if ":memory:" in settings.database_url:
         _kwargs["poolclass"] = StaticPool
 
-engine = create_engine(settings.database_url, connect_args=_args, **_kwargs)
+# pool_pre_ping: test a pooled connection before using it, so a database restart (or a dropped idle connection) heals by itself
+engine = create_engine(settings.database_url, connect_args=_args, pool_pre_ping=True, **_kwargs)
 SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
 
 

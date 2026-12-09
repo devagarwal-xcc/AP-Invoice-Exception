@@ -29,12 +29,13 @@ Backend (from `backend/`, venv at `.venv`):
 ```
 py -3.12 -m venv .venv ; .venv\Scripts\activate ; pip install -r requirements.txt   # use Python 3.12 (OCR needs <= 3.13)
 uvicorn app.main:app --reload --port 4000     # docs at /api/docs
+docker compose --profile app up -d --build    # the whole app in containers on http://localhost:8080 (nginx -> backend -> Postgres/MinIO)
 docker compose up -d                          # (repo root) PostgreSQL 16 + MinIO (dev only); DATABASE_URL / STORAGE_BACKEND in .env point at them
 S3_TEST_ENDPOINT=http://localhost:9000 pytest tests/test_s3_real.py   # the S3 adapter against real MinIO
 TEST_DATABASE_URL=postgresql+psycopg://ap:ap@localhost:5432/ap_test pytest   # whole suite on Postgres (create ap_test once; see backend/README.md)
 docker compose --profile scan up -d clamav ; CLAMAV_TEST_HOST=localhost pytest tests/test_clamav_real.py   # real malware scanner
 python -m app.migrate                         # apply migrations (also runs at startup)
-pytest                                        # in-memory SQLite + fake OCR/mail/LLM; 176 tests on 3.12 (real-OCR, real-S3 and real-ClamAV tests skip where their engine/server is absent)
+pytest                                        # in-memory SQLite + fake OCR/mail/LLM; 185 tests on 3.12 (5 of them need a real S3 or ClamAV server and skip when it is absent)
 pip install -r requirements.lock              # exact tested versions (requirements.txt holds the ranges)
 ```
 
@@ -70,7 +71,8 @@ The agent rules exist in TypeScript (`frontend/src/agent/engine.ts`, `store/ops.
 
 - Frontend API calls go through `frontend/src/store/api.ts` and `frontend/src/auth/session.ts` (`authFetch`); paths there must match the backend routes.
 - Adding an endpoint: router + test in `backend/tests/` + a row in `backend/README.md` + a line here if it changes a decision or the data model.
-- Don't commit `backend/data/`, `.venv/`, `.env`.
+- Don't commit `backend/data/`, `.venv*/`, `.env`.
+- `docs/implementation-notes.md` records every deliberate difference from the design doc; update it when you add one.
 - `frontend/scripts/e2e-smoke.mjs` is the maintained browser test. `e2e:legacy` / `test:requirements:legacy` predate the sign-in screen and cannot run; they are kept only as a reference for the PDF-brief checks.
 - Security conventions (design doc section 10): never log or return secrets; new endpoints need a role check and a test for it; every response gets a request id; JSON bodies are capped at 1 MB (uploads 20 MB); production refuses to start with default secrets (see `hardening.validate_production`) and never seeds demo accounts.
 
@@ -85,7 +87,7 @@ The agent rules exist in TypeScript (`frontend/src/agent/engine.ts`, `store/ops.
 | 4 | Server-side matching, duplicate detection, classification, agent runner, assistant; **human decisions as server commands** (approve/send/escalate/hold/release/reject/override/not-duplicate, draft reset, bulk, rule + template changes) under the real session role; frontend wired to them ("server mode") | done, parity-tested (25 decision scenarios). Documents too: upload registers in the workspace, confirm/discard + PO linking + late-arrival re-checks are server commands (14 parity scenarios). Replies, follow-ups, requester answers, demo flow, read-state and draft edits too: **`PUT /workspace` is gone**, the browser never writes state. |
 | 5 | LLM gateway: adapter (fake default / Anthropic), grounded + validated field suggestions in extraction, reply summaries, usage log (`llm_calls`, `GET /llm/usage`), prompt-injection guard | built and tested with a scripted fake and a stub SDK client; **AnthropicLlm not run until `ANTHROPIC_API_KEY` is in `.env`** |
 | 6 | Communication: mail adapter (fake + Gmail), outbox with failed/retry (no duplicate sends), follow-ups that continue the email thread, in-app requester replies, inbound webhook + Gmail poller with dedupe, replies/follow-ups ported with parity | built and tested against the fake provider; **GmailProvider not run until credentials are in `.env`**. Follow-up timers flag what is due; sending stays a person's decision |
-| 7 | Exception queue, reports, dashboard metrics (server, parity-tested), SSE live updates (browser listens; poll is a 15 s safety net) | metrics + queue + weekly report endpoints and SSE done. The dashboard/queue/reports pages still render from the same data with the TypeScript selectors (numbers are identical by parity); switching them to the endpoints is optional. Not done: per-invoice-group report endpoint |
+| 7 | Exception queue, reports, dashboard metrics (server, parity-tested), SSE live updates (browser listens; poll is a 15 s safety net) | metrics + queue + weekly report endpoints and SSE done. The dashboard/queue/reports pages still render from the same data with the TypeScript selectors (numbers are identical by parity); switching them to the endpoints is optional. Per-invoice report: `GET /reports/invoices/{id}` |
 | 8 | Hardening: request ids, security headers, body limits, JSON 500, constant-time sign-in, signup rate limit, audited lockouts, sandboxed downloads, production start checks, pinned `requirements.lock`, page limit; e2e smoke test that signs in | done except what needs outside things: live Gmail/Claude checks (keys), OCR accuracy on real supplier scans (a sample corpus), idempotency keys, malware scanning / PDF sandboxing |
 
 Work happens on branch `feature/fastapi-backend`; nothing is pushed to `main`.
@@ -100,6 +102,7 @@ Work happens on branch `feature/fastapi-backend`; nothing is pushed to `main`.
 - 2026-12-09: Phase 4e: documents: upload registers in the workspace (audited), `POST /documents/{id}/confirmations|discards` replace the browser logic (form re-validated server-side). Verified in a real browser: upload a PDF, confirm on the review screen, invoice created and matched. 98 tests pass.
 - 2026-12-09: Phase 6: mail layer. Emails go through a provider adapter via an outbox (queued -> sent/failed, retry never duplicates); replies/follow-ups/requester answers are server commands (9 parity scenarios); real inbound email is attached and flagged, never auto-resolved; migration 0002 (inbound_mail). Browser-verified: clerk sends, requester confirms in the app, GRN posted, invoice auto-approved. 117 tests pass.
 - 2026-12-09: Phase 7: server-side dashboard metrics, exception queue and weekly report (parity with the browser selectors for the seed and a busy state), `GET /events` SSE; the browser re-reads within about a second of anyone's change (verified with two sessions). 140 tests pass.
+- 2026-12-09: Deployment: `backend/Dockerfile`, `frontend/Dockerfile` + `nginx.conf`, compose `app` profile (verified: e2e smoke 14/14 through nginx in containers, SSE intact), GitHub Actions CI (`.github/workflows/ci.yml`: backend on SQLite + Postgres, frontend, image build). Also: per-invoice report endpoint, paged invoice list, `pool_pre_ping` (a Postgres restart no longer leaves the API returning 500s), `docs/implementation-notes.md` (design doc vs built, incl. the section 8 path mapping).
 - 2026-12-09: Escalation target is a real, configurable manager (no hard-coded names in the rules); timer loop flags due follow-ups (notification only) and purges expired sessions/idempotency keys; `Idempotency-Key` middleware (migration 0005) + browser sends keys, retries once, merges double clicks; optional ClamAV scanning (fails closed, verified against real ClamAV via `--profile scan`); OCR concurrency cap, per-page timeout, bounded retry. 176 tests pass.
 - 2026-12-09: Phase 3: the workspace JSON document is replaced by one table per record type (`workspace_store.py`, migration 0004 moves existing data and can move it back). Saves write only changed rows; invoice/vendor/PO/GRN reads are indexed SQL. 161 tests pass on PostgreSQL; e2e 14/14; 12 concurrent commands, no lost update.
 - 2026-12-09: MinIO back in `docker-compose.yml` via the pinned `bitnamilegacy/minio:2025.7.23` (the official `minio/minio` and quay.io images refuse pulls, the download returns 410). The app now stores originals in the `ap-documents` bucket (`STORAGE_BACKEND=s3` in `.env`); e2e smoke 14/14 with the upload in MinIO. Dev-only: frozen image, no security updates; production uses managed S3.

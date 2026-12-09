@@ -111,3 +111,9 @@ def test_a_pdf_over_the_page_limit_is_stored_but_not_read(client, clerk):
 def test_sse_responses_are_not_buffered_or_cached(client, clerk):
     r = client.get("/api/v1/events?limit=1", headers=clerk)
     assert r.headers["cache-control"] == "no-cache" and r.headers["x-content-type-options"] == "nosniff"
+
+
+def test_the_connection_pool_checks_connections_before_using_them():
+    from app.db import engine
+
+    assert engine.pool._pre_ping is True  # a database restart must not leave the API returning 500s until it is restarted
