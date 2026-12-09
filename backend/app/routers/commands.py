@@ -6,6 +6,10 @@ POST /invoices/{id}/actions      approve | send | escalate | hold | release | re
 POST /invoices/bulk-actions      approve several at once
 PATCH /invoices/{id}/draft       edit the draft email (marks it edited)
 POST /invoices/{id}/draft-resets restore the agent's draft
+POST /threads/{id}/follow-ups      send a follow-up on a thread awaiting a reply
+POST /threads/{id}/replies        a requester answers a request from inside the app (applies the outcome)
+POST /threads/{id}/simulated-replies  demo only (MAIL_PROVIDER=fake): the other side answers
+POST /threads/{tid}/messages/{mid}/deliveries  retry an email that failed to send
 POST /documents/{id}/confirmations confirm a reviewed document: creates the PO / GRN / invoice, links by PO number, re-checks waiting invoices
 POST /documents/{id}/discards    discard a document with a reason
 PUT  /settings                   manager: change rules, re-evaluate open invoices
@@ -18,11 +22,13 @@ from typing import Annotated, Any, Callable, Literal
 from fastapi import APIRouter
 
 from ..deps import DB, STAFF, CurrentUser, require_roles
-from ..domain import actions, documents as docs
+from .. import outbox
+from ..config import settings
+from ..domain import actions, documents as docs, replies
 from ..domain.actions import ActionError, make_ctx
 from ..errors import ApiError
 from ..models import User, now_iso
-from ..schemas import BulkAction, DiscardIn, DocForm, DraftPatch, InvoiceAction, SettingsPatch, TemplateIn
+from ..schemas import ReplyIn, BulkAction, DiscardIn, DocForm, DraftPatch, InvoiceAction, SettingsPatch, TemplateIn
 from .workspace import get_ws
 
 router = APIRouter(tags=["commands"])
@@ -31,15 +37,18 @@ router = APIRouter(tags=["commands"])
 def run(db, user: User, fn: Callable[[dict, dict, int], dict | None]) -> dict[str, Any]:
     ws = get_ws(db, lock=True)
     data = copy.deepcopy(ws.data)
+    before = outbox.message_ids(data)
     now = int(time.time() * 1000)
     ctx = make_ctx(data, user.name, user.role)
     try:
         extra = fn(ctx, data, now) or {}
     except ActionError as e:
         raise ApiError(e.status, e.message)
+    outbox.queue_new(data, before)  # emails created by this command are saved as queued, then delivered below
     ws.version, ws.updated_at, ws.data = ws.version + 1, now_iso(), data
     db.commit()
-    return {"version": ws.version, "data": data, "toasts": ctx["toasts"], **extra}
+    data, version, failures = outbox.flush(db)
+    return {"version": version, "data": data, "toasts": [*ctx["toasts"], *failures], **extra}
 
 
 def _invoice(data: dict, invoice_id: str) -> dict:
@@ -102,3 +111,36 @@ def confirm_document(doc_id: str, body: DocForm, db: DB, user: CurrentUser):
 @router.post("/documents/{doc_id}/discards", status_code=201, dependencies=[STAFF])
 def discard_document(doc_id: str, body: DiscardIn, db: DB, user: CurrentUser):
     return run(db, user, lambda ctx, data, now: docs.discard_document(ctx, doc_id, body.reason.strip(), now))
+
+
+@router.post("/threads/{thread_id}/follow-ups", status_code=201, dependencies=[STAFF])
+def follow_up(thread_id: str, db: DB, user: CurrentUser):
+    return run(db, user, lambda ctx, data, now: replies.send_follow_up(ctx, thread_id, now))
+
+
+@router.post("/threads/{thread_id}/simulated-replies", status_code=201, dependencies=[STAFF])
+def simulated_reply(thread_id: str, db: DB, user: CurrentUser):
+    if settings.mail_provider != "fake":
+        raise ApiError(409, "Simulated replies are only available with MAIL_PROVIDER=fake; real replies arrive by email")
+    return run(db, user, lambda ctx, data, now: replies.receive_reply(ctx, thread_id, "", False, now))
+
+
+@router.post("/threads/{thread_id}/replies", status_code=201, dependencies=[require_roles("requester")])
+def requester_reply(thread_id: str, body: ReplyIn, db: DB, user: CurrentUser):
+    def go(ctx, data, now):
+        t = replies.find_thread(data, thread_id)
+        if t["counterpartType"] != "requester" or t["counterpartEmail"].lower() != user.email.lower():
+            raise ActionError(403, "That request was not sent to you")
+        replies.receive_reply(ctx, thread_id, body.body, True, now)
+
+    return run(db, user, go)
+
+
+@router.post("/threads/{thread_id}/messages/{message_id}/deliveries", status_code=201, dependencies=[STAFF])
+def retry_delivery(thread_id: str, message_id: str, db: DB):
+    data, version, toasts, outcome = outbox.retry(db, thread_id, message_id)
+    if outcome == "missing":
+        raise ApiError(404, "Message not found")
+    if outcome == "already_sent":
+        raise ApiError(409, "That email was already sent")
+    return {"version": version, "data": data, "toasts": toasts, "outcome": outcome}

@@ -49,6 +49,8 @@ export interface Actions {
   regenerateDraft: (invoiceId: string) => void;
 
   sendFollowUp: (threadId: string) => void;
+  /** Server mode only: try again to deliver an email that failed to send. */
+  retryDelivery: (threadId: string, messageId: string) => void;
   simulateReply: (threadId: string) => Promise<void>;
   /** Sophie (Requester view) answers a request herself; same agent processing as Simulate reply. */
   requesterReply: (threadId: string, note: string) => Promise<void>;
@@ -835,6 +837,7 @@ ${t.counterpartName.split(' ')[0]}`;
           pushToast(s, 'success', `Follow-up sent to ${t.counterpartName}`, `${inv.id} · thread marked Follow-up sent`);
         }),
 
+      retryDelivery: () => undefined, // needs the backend (server mode)
       simulateReply: (threadId) => runReply(threadId, 1400, ''),
       requesterReply: (threadId, note) => runReply(threadId, 250, note),
       updateSettings: (patch, label) =>
@@ -895,6 +898,45 @@ ${t.counterpartName.split(' ')[0]}`;
         set((s) => pushToast(s, 'error', 'That could not be done', (e as Error).message));
       }
     };
+    // The server applies the reply and its outcome in one step; the UI keeps the same staged "processing" animation.
+    const serverReply = async (threadId: string, delay: number, call: () => Promise<CommandResult>) => {
+      const epoch = get().epoch;
+      if (get().replyProcessing && get().replyProcessing!.phase !== 'done') return;
+      set((s) => {
+        s.replyProcessing = { threadId, phase: 'waiting', step: 0 };
+      });
+      await wait(delay);
+      if (get().epoch !== epoch) return;
+      try {
+        const r = await call();
+        get().hydrate(r.data, r.version);
+        set((s) => {
+          for (const t of r.toasts) pushToast(s, t.tone, t.title, t.message);
+          if (s.replyProcessing) s.replyProcessing.phase = 'processing';
+        });
+      } catch (e) {
+        set((s) => {
+          s.replyProcessing = null;
+          pushToast(s, 'error', 'That could not be done', (e as Error).message);
+        });
+        return;
+      }
+      for (let step = 1; step <= 4; step++) {
+        await wait(600);
+        if (get().epoch !== epoch) return;
+        set((s) => {
+          if (s.replyProcessing) s.replyProcessing.step = step;
+        });
+      }
+      set((s) => {
+        if (s.replyProcessing) s.replyProcessing.phase = 'done';
+      });
+      await wait(2400);
+      if (get().epoch !== epoch) return;
+      set((s) => {
+        if (s.replyProcessing?.threadId === threadId) s.replyProcessing = null;
+      });
+    };
     const viaServer = <K extends keyof Actions>(k: K, remote: Actions[K]): Actions[K] =>
       ((...a: unknown[]) => ((get().serverMode ? remote : base[k]) as (...x: unknown[]) => unknown)(...a)) as Actions[K];
     const decide = (id: string, body: Parameters<typeof api.invoiceAction>[1]) => void runRemote(() => api.invoiceAction(id, body));
@@ -934,6 +976,10 @@ ${t.counterpartName.split(' ')[0]}`;
         }
       }),
       discardDocument: viaServer('discardDocument', (id, reason) => void runRemote(() => api.discardDocument(id, reason))),
+      sendFollowUp: viaServer('sendFollowUp', (threadId) => void runRemote(() => api.followUp(threadId))),
+      retryDelivery: (threadId, messageId) => void runRemote(() => api.retryDelivery(threadId, messageId)),
+      simulateReply: viaServer('simulateReply', (threadId) => serverReply(threadId, 1400, () => api.simulatedReply(threadId))),
+      requesterReply: viaServer('requesterReply', (threadId, note) => serverReply(threadId, 250, () => api.requesterReply(threadId, note))),
       regenerateDraft: viaServer('regenerateDraft', (id) => void runRemote(() => api.resetDraft(id))),
       updateSettings: viaServer('updateSettings', (patch, label) => void runRemote(() => api.putSettings({ ...patch, label }))),
       updateTemplate: viaServer('updateTemplate', (key, tpl) => void runRemote(() => api.putTemplate(key, tpl))),

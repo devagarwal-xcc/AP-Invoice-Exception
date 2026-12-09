@@ -89,3 +89,15 @@ class Workspace(Base):
     updated_at: Mapped[str] = mapped_column(String)
     seeded_at: Mapped[str] = mapped_column(String)
     data: Mapped[dict[str, Any]] = mapped_column(JsonType)
+
+
+class InboundMail(Base):
+    """Every inbound email the system has seen, so a message delivered twice (webhook retries, repeated polls) is processed once."""
+
+    __tablename__ = "inbound_mail"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    provider_message_id: Mapped[str] = mapped_column(String, unique=True, index=True)
+    received_at: Mapped[str] = mapped_column(String, default=now_iso)
+    thread_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    outcome: Mapped[str] = mapped_column(String)  # attached | unmatched | ignored

@@ -131,3 +131,7 @@ class DocForm(BaseModel):
 
 class DiscardIn(BaseModel):
     reason: str = Field("", max_length=500)
+
+
+class ReplyIn(BaseModel):
+    body: str = Field(min_length=1, max_length=5000)

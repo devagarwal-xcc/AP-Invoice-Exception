@@ -41,6 +41,7 @@ class Settings(BaseSettings):
     gmail_refresh_token: str = ""
     gmail_sender: str = ""
     gmail_poll_seconds: int = 60
+    mail_webhook_secret: str = ""  # shared secret for POST /mail/inbound
 
     seed_file: Path = BASE_DIR / "app" / "seed" / "workspace.seed.json"
 

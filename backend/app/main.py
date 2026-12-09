@@ -1,3 +1,5 @@
+import asyncio
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, FastAPI
@@ -6,8 +8,23 @@ from fastapi.middleware.cors import CORSMiddleware
 from . import errors, models  # noqa: F401  (models import registers tables)
 from .config import settings
 from .db import Base, SessionLocal, engine
-from .routers import assistant, auth, commands, documents, resources, workspace
+from .routers import assistant, auth, commands, documents, mail, resources, workspace
 from .seeding import ensure_seeded
+
+
+async def _poll_mail() -> None:
+    """Fetch replies from the mail provider on an interval and attach them to their threads."""
+    from .inbound import ingest
+    from .mail import get_mail_provider
+
+    while True:
+        await asyncio.sleep(settings.gmail_poll_seconds)
+        try:
+            for msg in await asyncio.to_thread(get_mail_provider().poll):
+                with SessionLocal() as db:
+                    await asyncio.to_thread(ingest, db, msg)
+        except Exception:
+            logging.getLogger("mail").exception("mail poll failed")
 
 
 @asynccontextmanager
@@ -24,7 +41,10 @@ async def lifespan(_: FastAPI):
         upgrade_to_head()
     with SessionLocal() as db:
         ensure_seeded(db)
+    poller = asyncio.create_task(_poll_mail()) if settings.mail_provider == "gmail" else None
     yield
+    if poller:
+        poller.cancel()
 
 
 app = FastAPI(title="AP Invoice Exception API", version="0.1.0", lifespan=lifespan, docs_url="/api/docs", openapi_url="/api/openapi.json", redoc_url=None)
@@ -32,7 +52,7 @@ errors.install(app)
 app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_methods=["*"], allow_headers=["*"])
 
 v1 = APIRouter(prefix="/api/v1")
-for r in (auth.router, workspace.router, resources.router, resources.threads_router, documents.router, assistant.router, commands.router):
+for r in (auth.router, workspace.router, resources.router, resources.threads_router, documents.router, assistant.router, commands.router, mail.router):
     v1.include_router(r)
 app.include_router(v1)
 

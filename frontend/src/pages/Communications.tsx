@@ -16,6 +16,8 @@ const lastTs = (t: Thread) => t.messages[t.messages.length - 1]?.ts ?? 0;
 
 export function EmailCard({ m, thread }: { m: Message; thread: Thread }) {
   const isIn = m.direction === 'in';
+  const retry = useStore((s) => s.retryDelivery);
+  const delivery = m.delivery;
   const requester = thread.counterpartType === 'requester';
   return (
     <article className={cx('rounded-card border bg-surface shadow-card anim-slide-up', isIn ? (requester ? 'border-dashed border-[#BFE6CF]' : 'border-line') : 'border-line')}>
@@ -39,6 +41,13 @@ export function EmailCard({ m, thread }: { m: Message; thread: Thread }) {
                 </span>
               )}
               {m.kind === 'followup' && <Badge tone="blue" dot={false}>Follow-up</Badge>}
+              {delivery?.status === 'queued' && <Badge tone="blue" dot={false}>Sending…</Badge>}
+              {delivery?.status === 'failed' && (
+                <span className="inline-flex items-center gap-2 rounded-full bg-bad-bg px-2 py-0.5 font-mono text-[10px] text-bad-fg">
+                  Not sent · {delivery.error ?? 'delivery failed'}
+                  <button type="button" className="font-semibold underline" onClick={() => retry(thread.id, m.id)}>Retry</button>
+                </span>
+              )}
             </div>
             <div className="mt-0.5 text-[12px] text-muted">
               to {m.toName} &lt;{m.toEmail}&gt;

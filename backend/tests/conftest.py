@@ -9,7 +9,7 @@ os.environ["OCR_ENGINE"] = "none"
 import pytest
 from fastapi.testclient import TestClient
 
-from app import ocr, ratelimit, storage
+from app import mail, ocr, ratelimit, storage
 from app.db import Base, engine
 from app.main import app
 
@@ -20,6 +20,7 @@ def client():
     ratelimit.reset()
     ocr.set_ocr_engine(None)
     storage.set_storage(None)
+    mail.set_mail_provider(mail.FakeMailProvider())
     with TestClient(app) as c:  # lifespan creates tables + seeds
         yield c
 

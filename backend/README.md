@@ -27,7 +27,8 @@ uvicorn app.main:app --reload --port 4000
 | `STORAGE_BACKEND`, `UPLOAD_DIR`, `S3_*` | Original files on local disk or S3/MinIO |
 | `OCR_ENGINE`, `OCR_DPI`, `OCR_MIN_TEXT_CHARS` | Scan fallback; `none` disables OCR (scans are typed in by hand) |
 | `LLM_PROVIDER`, `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | **Put the Claude key here**, then set `LLM_PROVIDER=anthropic` |
-| `MAIL_PROVIDER`, `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN`, `GMAIL_SENDER` | **Put the Gmail credentials here**, then set `MAIL_PROVIDER=gmail` |
+| `MAIL_PROVIDER`, `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN`, `GMAIL_SENDER`, `GMAIL_POLL_SECONDS` | **Put the Gmail credentials here**, then set `MAIL_PROVIDER=gmail`. Scopes needed: `gmail.send` and `gmail.readonly` only. With Gmail on, the server polls for replies every `GMAIL_POLL_SECONDS` |
+| `MAIL_WEBHOOK_SECRET` | Shared secret for `POST /mail/inbound` (empty = disabled) |
 | `MANAGER_SIGNUP_CODE`, `SESSION_TTL_HOURS` | Sign-up code for managers; session lifetime |
 
 Never put keys in the frontend or in git.
@@ -51,7 +52,12 @@ Errors always look like `{"error": "message", "code"?: "..."}`.
 | `/purchase-orders`, `/purchase-orders/{no}` | `GET` | |
 | `/goods-receipts`, `/goods-receipts/{po_no}` | `GET` | Keyed by PO number |
 | `/invoices?status=&vendorId=`, `/invoices/{id}` | `GET` | Detail includes vendor, PO, GRN, threads, audit |
-| `/threads?invoiceId=`, `/audit-entries?invoiceId=` | `GET` | |
+| `/threads?invoiceId=`, `/audit-entries?invoiceId=` | `GET` | Staff see all threads; a requester sees only requests addressed to them |
+| `/threads/{id}/follow-ups` | `POST` (clerk/manager) | Send a follow-up on a thread awaiting a reply (continues the same email thread) |
+| `/threads/{id}/replies` | `POST` (requester) | A requester answers a request from inside the app; only for threads addressed to them. The outcome is applied (GRN posted / PO linked, invoice re-matched) |
+| `/threads/{id}/simulated-replies` | `POST` (clerk/manager) | Demo only, `MAIL_PROVIDER=fake`: the supplier/requester "answers" with a canned reply (409 otherwise) |
+| `/threads/{tid}/messages/{mid}/deliveries` | `POST` (clerk/manager) | Retry an email whose send failed (409 if already sent: never duplicates) |
+| `/mail/inbound` | `POST` (header `X-Mail-Secret`) | A webhook/forwarder delivers one real email: matched to its thread (provider thread id, `In-Reply-To`, then sender + subject), attached, team notified. Deduplicated; **no outcome is applied from free text**. 503 until `MAIL_WEBHOOK_SECRET` is set |
 | `/settings` | `GET`, `PUT` (manager) | `PUT` takes a validated partial patch plus a `label`; changes the rules and re-evaluates every open invoice. Returns the new workspace |
 | `/settings/templates/{key}` | `PUT` (manager) | Replace an email template; refreshes open drafts |
 | `/invoices/{id}/actions` | `POST` (clerk/manager) | `{action: approve | send | escalate | hold | release | reject | override | not_duplicate, reason?, note?, alt?}`. Runs under the signed-in user's real role (a clerk cannot approve a manager-level invoice: 403). Returns `{version, data, toasts}` |
@@ -85,14 +91,16 @@ app/
   storage.py     file storage adapter (local disk / S3 / MinIO)
   seeding.py     demo users + workspace seed
   domain/        engine.py (3-way match, duplicates, classification, drafts), agent.py (apply the agent's decision, audit, feed), actions.py (human decisions), assistant.py, fmt.py (JS-compatible formatting)
-  routers/       auth.py, workspace.py, resources.py, documents.py, assistant.py, commands.py
+  routers/       auth.py, workspace.py, resources.py, documents.py, assistant.py, commands.py, mail.py
+  mail.py        mail adapter: FakeMailProvider (tests/demo) and GmailProvider (send + poll)
+  outbox.py      queued -> sent / failed delivery, retry; inbound.py: attach a real reply to its thread, deduplicated
   seed/          workspace.seed.json (generated, see below)
 tests/           pytest (in-memory SQLite)
 ```
 
 ## Rules engine and parity tests
 
-`app/domain` is a Python port of the browser's agent rules. `tests/test_engine_parity.py` requires it to reproduce the TypeScript results exactly: all 50 seeded classifications, five rule-change scenarios (audit text and feed entries included), 25 assistant answers and 25 human-decision scenarios and 14 document confirm/discard scenarios, all run through the real store with a fixed clock (`test_actions_parity.py`, `test_documents_parity.py`), from golden data written by `npm run seed:export` in `frontend/` (regenerate seed and golden together, always).
+`app/domain` is a Python port of the browser's agent rules. `tests/test_engine_parity.py` requires it to reproduce the TypeScript results exactly: all 50 seeded classifications, five rule-change scenarios (audit text and feed entries included), 25 assistant answers and 25 human-decision scenarios, 14 document confirm/discard scenarios and 9 reply/follow-up scenarios, all run through the real store with a fixed clock (`test_actions_parity.py`, `test_documents_parity.py`), from golden data written by `npm run seed:export` in `frontend/` (regenerate seed and golden together, always).
 
 ## Seed data
 
@@ -101,6 +109,7 @@ tests/           pytest (in-memory SQLite)
 ## Known gaps
 
 - The workspace is still one versioned JSON document that the web app saves whole (and the agent rules still run in the browser). Real tables, per-record writes and a server-side matching engine are the next phases (see CLAUDE.md). Until then a requester can read the whole workspace through `/workspace`.
-- Still in the browser (saved through `PUT /workspace`): processing a new invoice (demo), simulated supplier/requester replies and follow-ups, notification read-state, and draft keystroke edits. Because the workspace save still exists, a determined user could write decisions through it; it goes away when those last flows move to the server.
+- Still in the browser (saved through `PUT /workspace`): processing a new invoice (demo), notification read-state, and draft keystroke edits. Because the workspace save still exists, a determined user could write decisions through it; it goes away when those last flows move to the server. A requester can still read the whole workspace through `/workspace`.
+- `GmailProvider` is written against the Gmail API but has not been run (no credentials yet); everything else in the mail layer is tested against the fake provider. There is no automatic follow-up timer yet: follow-ups are sent by a person (the doc requires human approval before sending).
 - RapidOCR needs a Python version ONNX Runtime supports (3.9-3.13). On 3.14+ it cannot install: scans fall back to manual entry. Extraction runs inside the request (a job queue is planned).
 - LLM and Gmail adapters are not built yet; `.env` already has their slots.

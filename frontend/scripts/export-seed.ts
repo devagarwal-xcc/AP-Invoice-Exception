@@ -183,4 +183,51 @@ for (const sc of DS) {
 }
 console.log('wrote', write('tests/golden/documents_golden.json', { now, scenarios: docGolden }));
 
+// ---- Replies and follow-ups: real store actions (animations sped up), fixed clock ----
+type RStep = { action: 'as'; role: 'clerk' | 'manager' | 'requester' } | { action: 'approve' | 'simulateReply' | 'followUp'; invoice: string } | { action: 'requesterReply'; invoice: string; note: string };
+const elig = (type: string, notId?: string) => invs.find((i) => i.status === 'Exception' && i.exceptionType === type && !!i.draft && !i.awaitingReply && !i.humanLocked && !i.escalated && !i.cls?.requiresManager && i.cls?.actionKind === 'send_email' && i.id !== notId)?.id;
+const P1 = elig('Price variance')!;
+const P2 = elig('Price variance', P1), Q1 = elig('Qty mismatch'), G1 = elig('Missing GRN'), O1 = elig('Missing PO');
+const WAITING = state.threads.find((t) => t.status === 'Awaiting reply')!;
+const sendThen = (inv: string, ...rest: RStep[]): RStep[] => [{ action: 'as', role: 'clerk' }, { action: 'approve', invoice: inv }, ...rest];
+const RS: { name: string; prep?: { threadId: string; lastOutboundAt: number }; steps: RStep[] }[] = [];
+const addR = (name: string, steps: RStep[] | null, prep?: { threadId: string; lastOutboundAt: number }) => { if (steps) RS.push({ name, steps, prep }); };
+addR('supplier_credit_note_price_inv2207_or_first', P1 ? sendThen(P1, { action: 'simulateReply', invoice: P1 }) : null);
+addR('supplier_credit_note_price_second', P2 ? sendThen(P2, { action: 'simulateReply', invoice: P2 }) : null);
+addR('supplier_partial_credit_qty', Q1 ? sendThen(Q1, { action: 'simulateReply', invoice: Q1 }) : null);
+addR('requester_confirms_delivery_simulated', G1 ? sendThen(G1, { action: 'simulateReply', invoice: G1 }) : null);
+addR('requester_missing_po_simulated', O1 ? sendThen(O1, { action: 'simulateReply', invoice: O1 }) : null);
+addR('requester_confirms_delivery_typed_note', G1 ? sendThen(G1, { action: 'as', role: 'requester' }, { action: 'requesterReply', invoice: G1, note: '  Yes it all arrived, thanks!  ' }) : null);
+addR('requester_missing_po_typed_note', O1 ? sendThen(O1, { action: 'as', role: 'requester' }, { action: 'requesterReply', invoice: O1, note: 'PO is raised, service signed off.' }) : null);
+addR('follow_up_hours', [{ action: 'as', role: 'clerk' }, { action: 'followUp', invoice: WAITING.invoiceId }], { threadId: WAITING.id, lastOutboundAt: now - 30 * 3600_000 });
+addR('follow_up_days', [{ action: 'as', role: 'manager' }, { action: 'followUp', invoice: WAITING.invoiceId }], { threadId: WAITING.id, lastOutboundAt: now - 3 * 86_400_000 });
+const replyGolden: unknown[] = [];
+for (const sc of RS) {
+  const base = structuredClone(pickPersisted(state));
+  if (sc.prep) base.threads.find((t) => t.id === sc.prep!.threadId)!.lastOutboundAt = sc.prep.lastOutboundAt;
+  useStore.getState().hydrate(structuredClone(base), 1);
+  useStore.setState({ role: 'clerk', toasts: [], speed: 1000 as never });
+  const threadFor = (inv: string) => useStore.getState().threads.find((t) => t.invoiceId === inv && t.status !== 'Closed')!;
+  for (const step of sc.steps) {
+    const st = useStore.getState();
+    if (step.action === 'as') useStore.setState({ role: step.role });
+    else if (step.action === 'approve') st.approve(step.invoice);
+    else if (step.action === 'simulateReply') await st.simulateReply(threadFor(step.invoice).id);
+    else if (step.action === 'requesterReply') await st.requesterReply(threadFor(step.invoice).id, step.note);
+    else st.sendFollowUp(threadFor(step.invoice).id);
+  }
+  const after = useStore.getState();
+  const diffMap = (a: Record<string, unknown>, b: Record<string, unknown>) => Object.fromEntries(Object.entries(a).filter(([k, v]) => js(v) !== js(b[k])));
+  const seen = (arr: { id: string }[]) => new Set(arr.map((x) => x.id));
+  const bA = seen(base.audit), bF = seen(base.feed), bN = seen(base.notifications), bT = new Map(base.threads.map((t) => [t.id, js(t)]));
+  replyGolden.push({
+    name: sc.name, prep: sc.prep ?? null, steps: sc.steps,
+    changedInvoices: diffMap(after.invoices, base.invoices), changedPos: diffMap(after.pos, base.pos), changedGrns: diffMap(after.grns, base.grns), counters: after.counters,
+    changedThreads: stripIds(after.threads.filter((t) => bT.get(t.id) !== js(t))),
+    newAudit: stripIds(after.audit.filter((a) => !bA.has(a.id))), newFeed: stripIds(after.feed.filter((f) => !bF.has(f.id))), newNotifications: stripIds(after.notifications.filter((n) => !bN.has(n.id))),
+    toasts: after.toasts.map((t) => [t.tone, t.title, t.message ?? null]),
+  });
+}
+console.log('wrote', write('tests/golden/replies_golden.json', { now, scenarios: replyGolden }));
+
 console.log('wrote', write('tests/golden/engine_golden.json', { now, classify: classifyGolden, scenarios, assistant }));

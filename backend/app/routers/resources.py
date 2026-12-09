@@ -104,8 +104,12 @@ def get_invoice(invoice_id: str, db: DB, _u: CurrentUser):
 
 
 @threads_router.get("/threads")
-def list_threads(db: DB, _u: CurrentUser, invoiceId: str | None = None):
-    return [t for t in _data(db)["threads"] if not invoiceId or t["invoiceId"] == invoiceId]
+def list_threads(db: DB, user: CurrentUser, invoiceId: str | None = None):
+    """Staff see every thread; a requester sees only the requests addressed to them."""
+    return [
+        t for t in _data(db)["threads"]
+        if (not invoiceId or t["invoiceId"] == invoiceId) and (user.role != "requester" or t["counterpartEmail"].lower() == user.email.lower())
+    ]
 
 
 @router.get("/audit-entries")

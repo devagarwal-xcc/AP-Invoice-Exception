@@ -187,6 +187,9 @@ export interface Message {
   draftedByAgent?: boolean;
   approvedBy?: string;
   kind: 'query' | 'followup' | 'reply' | 'notice';
+  /** Set by the backend mail layer. Messages without it (seed history) count as delivered. */
+  delivery?: { status: 'queued' | 'sent' | 'failed' | 'received'; error?: string; attempts?: number; providerMessageId?: string; providerThreadId?: string };
+  summary?: string;
 }
 
 export type ThreadStatus = 'Awaiting reply' | 'Replied' | 'Follow-up sent' | 'Closed';
