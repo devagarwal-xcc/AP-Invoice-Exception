@@ -25,6 +25,18 @@ services:
       MINIO_DEFAULT_BUCKETS: ap-documents   # created on start; the bucket is private
     ports: ["9000:9000", "9001:9001"]       # 9000 = S3 API, 9001 = web console
     volumes: [miniodata:/bitnami/minio/data]
+  clamav:  # optional malware scanner: docker compose --profile scan up -d clamav   (then CLAMAV_HOST=localhost in backend/.env)
+    image: clamav/clamav:stable
+    profiles: ["scan"]
+    ports: ["3310:3310"]
+    volumes: [clamdata:/var/lib/clamav]
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/clamdcheck.sh"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 60s
 volumes:
+  clamdata:
   pgdata:
   miniodata:

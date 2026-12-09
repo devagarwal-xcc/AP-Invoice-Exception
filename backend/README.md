@@ -30,6 +30,9 @@ uvicorn app.main:app --reload --port 4000
 | `MAIL_PROVIDER`, `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN`, `GMAIL_SENDER`, `GMAIL_POLL_SECONDS` | **Put the Gmail credentials here**, then set `MAIL_PROVIDER=gmail`. Scopes needed: `gmail.send` and `gmail.readonly` only. With Gmail on, the server polls for replies every `GMAIL_POLL_SECONDS` |
 | `MAIL_WEBHOOK_SECRET` | Shared secret for `POST /mail/inbound` (empty = disabled) |
 | `MANAGER_SIGNUP_CODE`, `SESSION_TTL_HOURS` | Sign-up code for managers; session lifetime |
+| `CLAMAV_HOST`, `CLAMAV_PORT` | Scan every upload with ClamAV (`docker compose --profile scan up -d clamav`). Empty = no scanning. If set but unreachable, uploads are refused (503), never waved through |
+| `OCR_MAX_CONCURRENT`, `OCR_PAGE_TIMEOUT_SECONDS`, `OCR_RETRIES` | OCR capacity: pages read at once, per-page timeout (a slow page is left for a person), bounded retries |
+| `MAINTENANCE_SECONDS` | How often due follow-ups are flagged and expired sessions / old idempotency keys are purged |
 
 Never put keys in the frontend or in git.
 
@@ -40,6 +43,8 @@ Set `APP_ENV=production`. The server then **refuses to start** unless `MANAGER_S
 Every response carries `X-Request-ID` (a caller's id is kept if well-formed; it is also in 413/500 error bodies), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and `Cache-Control: no-store` for API data. JSON bodies are capped at 1 MB (uploads 20 MB), chunked bodies included. An unexpected error is a JSON 500 with the request id and no internals. Downloaded originals are served with `Content-Security-Policy: sandbox`. Sign-in costs the same for unknown and known emails, 5 failures lock a client+email for 15 minutes (the lockout is audited), and sign-ups are limited per address.
 
 ## API (all under `/api/v1`, JSON, `Authorization: Bearer <token>` except where noted)
+
+**Retries:** send an `Idempotency-Key` header (8-100 chars) on any POST/PUT/PATCH. The first answer is stored for 24 hours and replayed (with `Idempotent-Replay: true`) if the same key is sent again, so a retry after a network drop never applies twice. Keys belong to the caller's session and one method+path (reuse for something else: 422 `key_reused`); a still-running first attempt gives 409 `in_progress`; failed requests are not stored, so they can be retried. The web app does this automatically.
 
 Errors always look like `{"error": "message", "code"?: "..."}`.
 
@@ -69,7 +74,7 @@ Errors always look like `{"error": "message", "code"?: "..."}`.
 | `/threads/{id}/simulated-replies` | `POST` (clerk/manager) | Demo only, `MAIL_PROVIDER=fake`: the supplier/requester "answers" with a canned reply (409 otherwise) |
 | `/threads/{tid}/messages/{mid}/deliveries` | `POST` (clerk/manager) | Retry an email whose send failed (409 if already sent: never duplicates) |
 | `/mail/inbound` | `POST` (header `X-Mail-Secret`) | A webhook/forwarder delivers one real email: matched to its thread (provider thread id, `In-Reply-To`, then sender + subject), attached, team notified. Deduplicated; **no outcome is applied from free text**. 503 until `MAIL_WEBHOOK_SECRET` is set |
-| `/settings` | `GET`, `PUT` (manager) | `PUT` takes a validated partial patch plus a `label`; changes the rules and re-evaluates every open invoice. Returns the new workspace |
+| `/settings` | `GET`, `PUT` (manager) | `PUT` takes a validated partial patch plus a `label` (`escalationManager` names who escalations are assigned to, else the longest-standing active manager); changes the rules and re-evaluates every open invoice. Returns the new workspace |
 | `/settings/templates/{key}` | `PUT` (manager) | Replace an email template; refreshes open drafts |
 | `/invoices/{id}/actions` | `POST` (clerk/manager) | `{action: approve | send | escalate | hold | release | reject | override | not_duplicate, reason?, note?, alt?}`. Runs under the signed-in user's real role (a clerk cannot approve a manager-level invoice: 403). Returns `{version, data, toasts}` |
 | `/demo/invoices`, `/invoices/{id}/processings` | `POST` (clerk/manager) | Demo flow: a supplier invoice arrives, then extraction + the agent's decision. 404 when `APP_ENV=production` |
@@ -111,6 +116,8 @@ app/
   domain/metrics.py  dashboard / queue / report numbers (port of the browser selectors)
   mail.py        mail adapter: FakeMailProvider (tests/demo) and GmailProvider (send + poll)
   outbox.py      queued -> sent / failed delivery, retry; inbound.py: attach a real reply to its thread, deduplicated
+  scanner.py idempotency.py maintenance.py  malware scan adapter (ClamAV), Idempotency-Key middleware, timer jobs (follow-ups due, cleanup)
+  domain/followups.py  flags follow-ups that are due (notification only: a person sends them)
   seed/          workspace.seed.json (generated, see below)
 tests/           pytest (in-memory SQLite)
 ```
@@ -127,9 +134,10 @@ tests/           pytest (in-memory SQLite)
 
 - The shared state is stored per record (see Layout) and commands still serialise on one row lock, so write throughput is one command at a time. That is fine for an AP team; a per-invoice lock would be the next step if it ever is not.
 - The agent rules exist twice on purpose: TypeScript in the browser's local store (the parity oracle for the tests and the offline smoke tests) and Python here (what production runs).
+- Follow-ups that are due are *flagged* automatically (a notification per outbound email, every `MAINTENANCE_SECONDS`); sending one is always a person's decision.
 - `GmailProvider` is written against the Gmail API but has not been run (no credentials yet); everything else in the mail layer is tested against the fake provider. There is no automatic follow-up timer: follow-ups are sent by a person (the doc requires human approval before sending).
 - `AnthropicLlm` is tested against a stub SDK client only (no key yet). Draft rewriting and assistant rephrasing by the model are not built (the doc leaves them optional).
 - OCR runs on Python 3.12 (RapidOCR needs 3.9-3.13; on 3.14+ it cannot install and scans fall back to manual entry, which is also what happens whenever the engine is unavailable). It is tested on degraded synthetic scans (rotated, blurred, noisy; image and scanned PDF), not yet on a corpus of real supplier documents: accuracy on those is unmeasured. OCR can misread a letter (a near-match supplier name is recovered, `fuzzy_supplier`) or fuse table columns, so every OCR field is flagged "check" and the review screen warns when line totals do not add up. Extraction runs inside the request (a job queue is planned).
 - File storage on MinIO is verified for real (`STORAGE_BACKEND=s3`; `S3_TEST_ENDPOINT=http://localhost:9000 pytest tests/test_s3_real.py` runs the adapter against it, and an uploaded document lands in the `ap-documents` bucket). The compose MinIO is **development only**: MinIO stopped publishing public images, so it uses `bitnamilegacy/minio` (a frozen, pinned archive with no security updates). In production use AWS S3, Cloudflare R2 or another managed S3 service and set `S3_ENDPOINT_URL` only for non-AWS ones.
 - PostgreSQL 16 is verified: the full suite passes on it, the app runs on it, the end-to-end smoke test passes, and 12 simultaneous commands applied without a lost update (the row lock works).
-- No email verification, MFA or password reset (out of scope in the doc). TLS is the deployment's job. Rate limits are in memory per process (use Redis/Postgres for several workers). No idempotency keys on commands (the domain rules and the outbox already prevent double sends), and no malware scanning or sandboxing of the extraction worker.
+- No email verification, MFA or password reset (out of scope in the doc). TLS is the deployment's job. Rate limits are in memory per process (use Redis/Postgres for several workers). No sandboxing of the extraction worker (PyMuPDF/OCR parse untrusted files in the API process; ClamAV scanning is available but optional).

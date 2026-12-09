@@ -18,8 +18,9 @@ class ActionError(Exception):
         self.status, self.message = status, message
 
 
-def make_ctx(s: Dict, user_name: str, role: str) -> Dict:
-    return {"s": s, "role": role, "actor": {"name": user_name, "role": ROLE_LABEL[role]}, "first": user_name.split(" ")[0], "toasts": []}
+def make_ctx(s: Dict, user_name: str, role: str, manager_name: str = "Daniel Weber") -> Dict:
+    """`manager_name` is who escalations go to (the router resolves it from the real accounts and settings)."""
+    return {"s": s, "role": role, "actor": {"name": user_name, "role": ROLE_LABEL[role]}, "first": user_name.split(" ")[0], "manager": manager_name, "toasts": []}
 
 
 def toast(ctx: Dict, tone: str, title: str, message: str | None = None) -> None:
@@ -118,11 +119,11 @@ def escalate(ctx: Dict, inv: Dict, note: str, now: float, accepted: bool, quiet:
     else:
         inv.pop("escalationNote", None)
     amt = fmt_money(inv["total"], inv["currency"])
-    log_audit(s, inv["id"], actor, "Escalation note added" if was else "Escalated to manager", f"Note: {note}" if note else "Assigned to Daniel Weber (AP Manager)", now, "accepted" if accepted else None)
-    add_feed(s, "escalate", f"{ctx['first']} escalated {inv['id']} to Daniel Weber ({amt})", inv["id"], actor["name"], now)
+    log_audit(s, inv["id"], actor, "Escalation note added" if was else "Escalated to manager", f"Note: {note}" if note else f"Assigned to {ctx['manager']} (AP Manager)", now, "accepted" if accepted else None)
+    add_feed(s, "escalate", f"{ctx['first']} escalated {inv['id']} to {ctx['manager']} ({amt})", inv["id"], actor["name"], now)
     notify(s, "escalation", f"{inv['id']} escalated by {actor['name']}", f"{v['name']} · {amt}{f' · \"{note}\"' if note else ''}", f"/invoice/{inv['id']}", now)
     if not quiet:
-        toast(ctx, "info", f"{inv['id']} escalated to Daniel Weber", "Assigned to the AP Manager for approval")
+        toast(ctx, "info", f"{inv['id']} escalated to {ctx['manager']}", "Assigned to the AP Manager for approval")
 
 
 def approve(ctx: Dict, inv: Dict, now: float, quiet: bool = False) -> str | None:

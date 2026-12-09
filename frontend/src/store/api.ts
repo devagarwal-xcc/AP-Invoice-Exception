@@ -9,9 +9,10 @@ export interface StateResponse {
   data: PersistedData;
 }
 
-async function call<T>(path: string, init?: RequestInit): Promise<T> {
+async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = getToken();
-  const res = await fetch(`/api${path}`, { headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, ...init });
+  const { headers: extra, ...rest } = init;
+  const res = await fetch(`/api${path}`, { ...rest, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(extra as Record<string, string> | undefined) } });
   if (res.status === 401) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
   if (!res.ok) {
     const body = (await res.json().catch(() => ({}))) as { error?: string };
@@ -26,7 +27,32 @@ export interface CommandResult {
   toasts: { tone: 'success' | 'info' | 'warning' | 'error'; title: string; message?: string }[];
 }
 export type InvoiceActionBody = { action: 'approve' | 'send' | 'escalate' | 'hold' | 'release' | 'reject' | 'override' | 'not_duplicate'; reason?: string; note?: string; alt?: 'approve' | 'reject' | 'resolve' };
-const post = <T>(path: string, body?: unknown, method = 'POST') => call<T>(path, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+const newKey = () => (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`);
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const inflight = new Map<string, Promise<unknown>>();
+
+/**
+ * A write request. It carries an Idempotency-Key, so if the network drops and we send it again the server applies it
+ * once and replays its answer. An identical request that is already running (a double click) shares that request
+ * instead of sending a second one.
+ */
+const post = <T>(path: string, body?: unknown, method = 'POST'): Promise<T> => {
+  const id = `${method} ${path} ${body === undefined ? '' : JSON.stringify(body)}`;
+  const running = inflight.get(id);
+  if (running) return running as Promise<T>;
+  const init = { method, headers: { 'Idempotency-Key': newKey() }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) };
+  const p = (async () => {
+    try {
+      return await call<T>(path, init);
+    } catch (e) {
+      if (!(e instanceof TypeError)) throw e; // a rejected fetch = the network failed, not a server answer
+      await wait(600);
+      return await call<T>(path, init); // same key: safe even if the first attempt reached the server
+    }
+  })().finally(() => inflight.delete(id));
+  inflight.set(id, p);
+  return p;
+};
 
 export const api = {
   /** Decisions run on the server under the signed-in user's real role; each returns the new workspace. */
@@ -88,7 +114,14 @@ export const v1 = {
   uploadDocument: async (blob: Blob, name: string, hint?: string): Promise<UploadedDocument> => {
     const qs = new URLSearchParams({ name });
     if (hint) qs.set('hint', hint);
-    const res = await fetch(`/api/v1/documents?${qs}`, { method: 'POST', body: blob, headers: { 'Content-Type': 'application/octet-stream', Authorization: `Bearer ${getToken() ?? ''}` } });
+    const send = () => fetch(`/api/v1/documents?${qs}`, { method: 'POST', body: blob, headers: { 'Content-Type': 'application/octet-stream', 'Idempotency-Key': key, Authorization: `Bearer ${getToken() ?? ''}` } });
+    const key = newKey();
+    // one retry with the same key if the network drops: the server stores the document once either way
+    const res = await send().catch(async (e: unknown) => {
+      if (!(e instanceof TypeError)) throw e;
+      await wait(600);
+      return send();
+    });
     const body = await res.json().catch(() => ({}));
     if (res.status === 401) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
     if (!res.ok) throw new Error(body?.error ?? `Upload failed (${res.status})`);

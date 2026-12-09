@@ -191,7 +191,11 @@ def read_pages(data: bytes, ext: str, ocr: OcrEngine | None) -> list[dict[str, A
         if ocr is None:
             pages.append({"page": n, "method": "none", "ocrScore": None, "text": ""})
             return
-        text, score = _ocr_page(png, ocr)
+        try:
+            text, score = _ocr_page(png, ocr)
+        except Exception:  # a page that timed out or failed is left for a person; the other pages still count
+            pages.append({"page": n, "method": "none", "ocrScore": None, "text": ""})
+            return
         pages.append({"page": n, "method": "ocr_rapidocr" if text.strip() else "none", "ocrScore": round(score, 3) if score is not None else None, "text": text})
 
     if ext == "pdf":

@@ -68,6 +68,7 @@ class SettingsPatch(BaseModel):
     dupSensitivity: Literal["Low", "Medium", "High"] | None = None
     followUpHours: float | None = Field(None, gt=0)
     autonomy: Literal["suggest", "auto"] | None = None
+    escalationManager: str | None = Field(None, max_length=120)  # an active manager's name; empty = the first active manager
     label: str = Field("Rules", max_length=80)  # shown in the audit log, e.g. "Price tolerance"
 
 

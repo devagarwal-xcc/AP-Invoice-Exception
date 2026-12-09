@@ -40,12 +40,23 @@ from .workspace import get_ws
 router = APIRouter(tags=["commands"])
 
 
+def escalation_manager(db, settings_: dict) -> str:
+    """Who escalations are assigned to: the manager named in Settings if they are still active, else the longest-standing active manager."""
+    from sqlalchemy import select
+
+    managers = db.scalars(select(User).where(User.role == "manager", User.status == "active").order_by(User.created_at)).all()
+    named = settings_.get("escalationManager")
+    if named and any(m.name == named for m in managers):
+        return named
+    return managers[0].name if managers else "the AP Manager"
+
+
 def run(db, user: User, fn: Callable[[dict, dict, int], dict | None], slim: bool = False) -> dict[str, Any]:
     ws = get_ws(db, lock=True)
     data = copy.deepcopy(ws.data)
     before = outbox.message_ids(data)
     now = int(time.time() * 1000)
-    ctx = make_ctx(data, user.name, user.role)
+    ctx = make_ctx(data, user.name, user.role, escalation_manager(db, data["settings"]))
     try:
         extra = fn(ctx, data, now) or {}
     except ActionError as e:
@@ -97,6 +108,11 @@ def reset_draft(invoice_id: str, db: DB, user: CurrentUser):
 def update_settings(body: SettingsPatch, db: DB, manager: Annotated[User, require_roles("manager")]):
     patch = body.model_dump(exclude_none=True)
     label = patch.pop("label", "Rules")
+    if "escalationManager" in patch:
+        from sqlalchemy import select
+
+        if not db.scalar(select(User).where(User.role == "manager", User.status == "active", User.name == patch["escalationManager"])):
+            raise ApiError(422, "escalationManager must be the name of an active manager")
 
     def go(ctx, data, now):
         result = actions.update_settings(ctx, patch, label, now)

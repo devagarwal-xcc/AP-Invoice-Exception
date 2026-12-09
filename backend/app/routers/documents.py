@@ -25,6 +25,7 @@ from ..domain.actions import make_ctx
 from ..domain.documents import register_upload
 from ..models import Document, User, now_iso
 from ..ocr import get_ocr_engine
+from ..scanner import ScanError, get_scanner
 from ..storage import get_storage
 from .. import workspace_store as store
 from .workspace import get_ws
@@ -64,6 +65,14 @@ async def upload_document(
     if not data.startswith(SIGNATURE[ext]):  # extension AND file signature must agree
         raise ApiError(400, f"{name}: not a valid {ext.upper()} file")
 
+    try:
+        threat = await run_in_threadpool(get_scanner().scan, data)
+    except ScanError:
+        raise ApiError(503, f"{name}: the file could not be checked for malware, so it was not accepted. Try again shortly.", "scanner_unavailable")
+    if threat:
+        audit.log(db, actor_id=user.id, actor_name=user.name, action="upload_rejected", entity_type="document", entity_id=name, detail=f"malware detected: {threat}")
+        db.commit()
+        raise ApiError(422, f"{name}: rejected, malware detected ({threat}).", "malware")
     hint = hint if hint in ("invoice", "po", "grn") else None
     sha = hashlib.sha256(data).hexdigest()
     dup = db.scalar(select(Document).where(Document.sha256 == sha).order_by(Document.seq))

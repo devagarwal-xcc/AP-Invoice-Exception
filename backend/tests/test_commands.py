@@ -144,3 +144,22 @@ def test_demo_invoice_flow_and_read_state(client, clerk, buyer, monkeypatch):
     assert next(n for n in after if n["id"] == n0)["read"] and any(not n["read"] for n in after)
     client.post("/api/v1/notifications/reads", json={}, headers=clerk)
     assert all(n["read"] for n in ws(client, clerk)["data"]["notifications"])
+
+
+def test_escalations_go_to_a_real_manager_who_can_be_chosen(client, clerk, manager):
+    def escalate(inv):
+        d = act(client, clerk, inv, "escalate", note="please look").json()
+        return d, next(a for a in d["data"]["audit"] if a["invoiceId"] == inv and a["action"] == "Escalated to manager")["reason"]
+
+    a, _, _ = finders(ws(client, clerk)["data"])
+    d, reason = escalate(a)
+    assert "Assigned to Daniel Weber" not in reason and "Note: please look" in reason  # a note is shown instead
+    assert d["toasts"][0]["title"].endswith("escalated to Daniel Weber")  # the longest-standing active manager by default
+    other = client.post("/api/v1/users", json={"name": "Maria Lopez", "email": "maria@x.com", "password": "Password1", "role": "manager", "managerCode": "NW-MGR-2026"}).json()
+    assert client.put("/api/v1/settings", json={"escalationManager": "Nobody Here"}, headers=manager).status_code == 422
+    assert client.put("/api/v1/settings", json={"escalationManager": "Maria Lopez", "label": "Escalation contact"}, headers=manager).status_code == 200
+    b = next(i for i in ws(client, clerk)["data"]["invoices"].values() if i["status"] == "Exception" and not i.get("escalated") and i["id"] != a and i.get("draft"))["id"]
+    d = client.post(f"/api/v1/invoices/{b}/actions", json={"action": "escalate"}, headers=clerk).json()
+    reason = next(x for x in d["data"]["audit"] if x["invoiceId"] == b and x["action"] == "Escalated to manager")["reason"]
+    assert reason == "Assigned to Maria Lopez (AP Manager)" and d["toasts"][0]["title"] == f"{b} escalated to Maria Lopez"
+    assert any("to Maria Lopez" in f["text"] for f in d["data"]["feed"] if f["kind"] == "escalate")

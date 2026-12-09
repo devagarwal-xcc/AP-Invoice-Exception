@@ -27,11 +27,17 @@ class Settings(BaseSettings):
     max_upload_bytes: int = 20 * 1024 * 1024
     seed_demo_users: bool | None = None  # None = on in development, off in production
     signup_max_per_hour: int = 10  # per client address
+    maintenance_seconds: int = 600  # how often due follow-ups are flagged and expired sessions purged
 
     # extraction
     ocr_engine: str = "rapidocr"  # rapidocr | none
     ocr_dpi: int = 200
     ocr_min_text_chars: int = 30
+    ocr_max_concurrent: int = 2  # OCR is CPU-heavy: at most this many pages are read at once
+    ocr_page_timeout_seconds: float = 45.0
+    ocr_retries: int = 1  # extra attempts for a page whose OCR call failed
+    clamav_host: str = ""  # set to scan every upload with ClamAV; empty = no scanning
+    clamav_port: int = 3310
 
     # integrations (fake providers until keys are filled in .env)
     llm_provider: str = "fake"  # fake | anthropic
