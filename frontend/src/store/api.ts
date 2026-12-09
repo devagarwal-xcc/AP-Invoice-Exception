@@ -34,6 +34,11 @@ export const api = {
   bulkApprove: (invoiceIds: string[]) => post<CommandResult>('/v1/invoices/bulk-actions', { action: 'approve', invoiceIds }),
   resetDraft: (id: string) => post<CommandResult>(`/v1/invoices/${encodeURIComponent(id)}/draft-resets`),
   putSettings: (patch: Record<string, unknown>) => post<CommandResult>('/v1/settings', patch, 'PUT'),
+  demoInvoice: () => post<CommandResult & { invoiceId: string }>('/v1/demo/invoices'),
+  processInvoice: (id: string) => post<CommandResult & { result: string; tone: 'success' | 'warning' }>(`/v1/invoices/${encodeURIComponent(id)}/processings`),
+  patchDraft: (id: string, patch: Record<string, string>) => post<{ version: number }>(`/v1/invoices/${encodeURIComponent(id)}/draft`, patch, 'PATCH'),
+  markThreadRead: (threadId: string) => post<{ version: number }>(`/v1/threads/${threadId}`, { unread: false }, 'PATCH'),
+  markNotificationsRead: (ids?: string[]) => post<{ version: number }>('/v1/notifications/reads', ids ? { ids } : {}),
   followUp: (threadId: string) => post<CommandResult>(`/v1/threads/${threadId}/follow-ups`),
   simulatedReply: (threadId: string) => post<CommandResult>(`/v1/threads/${threadId}/simulated-replies`),
   requesterReply: (threadId: string, body: string) => post<CommandResult>(`/v1/threads/${threadId}/replies`, { body }),
@@ -43,12 +48,11 @@ export const api = {
   putTemplate: (key: string, tpl: { name: string; subject: string; body: string }) => post<CommandResult>(`/v1/settings/templates/${key}`, tpl, 'PUT'),
   getState: () => call<StateResponse>('/v1/workspace'),
   getVersion: () => call<{ version: number; updatedAt: string }>('/v1/workspace/version'),
-  saveState: (data: PersistedData, baseVersion: number) => call<{ version: number; updatedAt: string }>('/v1/workspace', { method: 'PUT', body: JSON.stringify({ baseVersion, data }) }),
   reset: () => call<StateResponse>('/v1/workspace/resets', { method: 'POST' }),
 };
 
 /** Shared flag so applying server data does not trigger a save back to the server. */
-export const syncFlags = { applyingRemote: false };
+export const syncFlags = { applyingRemote: false, /** background writes (draft edits) not yet confirmed by the server */ pendingWrites: 0 };
 
 export interface SampleSetInfo {
   id: string;

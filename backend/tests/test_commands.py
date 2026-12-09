@@ -89,7 +89,8 @@ def test_draft_edit_and_reset(client, clerk):
     a, _, _ = finders(ws(client, clerk)["data"])
     orig = ws(client, clerk)["data"]["invoices"][a]["draft"]["subject"]
     r = client.patch(f"/api/v1/invoices/{a}/draft", json={"subject": "Hello", "body": "World"}, headers=clerk)
-    d = r.json()["data"]["invoices"][a]["draft"]
+    assert r.status_code == 200 and set(r.json()) == {"version"}  # slim: typing must not ship the whole workspace back
+    d = ws(client, clerk)["data"]["invoices"][a]["draft"]
     assert d["subject"] == "Hello" and d["edited"] is True and d["editedBy"] == "Priya Sharma"
     d = client.post(f"/api/v1/invoices/{a}/draft-resets", headers=clerk).json()["data"]["invoices"][a]["draft"]
     assert d["subject"] == orig and d["edited"] is False and "editedBy" not in d
@@ -108,12 +109,38 @@ def test_rule_and_template_changes_are_manager_only_and_audited(client, manager,
     assert client.put("/api/v1/settings/templates/price", json={**tpl, "subject": ""}, headers=manager).status_code == 422
 
 
-def test_stale_workspace_save_is_refused_so_it_cannot_undo_a_decision(client, clerk):
-    loaded = ws(client, clerk)
-    a, _, _ = finders(loaded["data"])
-    act(client, clerk, a, "hold", reason="r")
-    r = client.put("/api/v1/workspace", json={"baseVersion": loaded["version"], "data": loaded["data"]}, headers=clerk)
-    assert r.status_code == 409 and r.json()["code"] == "stale"
-    assert ws(client, clerk)["data"]["invoices"][a]["status"] == "On hold"  # the decision survived
-    fresh = ws(client, clerk)
-    assert client.put("/api/v1/workspace", json={"baseVersion": fresh["version"], "data": fresh["data"]}, headers=clerk).status_code == 200
+def test_the_workspace_cannot_be_written_directly(client, clerk, manager):
+    """Every change is a command with a real role and an audit trail; there is no whole-state overwrite."""
+    data = ws(client, clerk)["data"]
+    for h in (clerk, manager):
+        assert client.put("/api/v1/workspace", json={"data": data}, headers=h).status_code == 405
+        assert client.patch("/api/v1/workspace", json={"data": data}, headers=h).status_code == 405
+
+
+def test_demo_invoice_flow_and_read_state(client, clerk, buyer, monkeypatch):
+    before = ws(client, clerk)["data"]
+    r = client.post("/api/v1/demo/invoices", headers=clerk)
+    assert r.status_code == 201
+    inv = r.json()["invoiceId"]
+    assert r.json()["data"]["invoices"][inv]["status"] == "Processing" and len(r.json()["data"]["invoices"]) == len(before["invoices"]) + 1
+    p = client.post(f"/api/v1/invoices/{inv}/processings", headers=clerk)
+    assert p.status_code == 201 and p.json()["tone"] in ("success", "warning") and p.json()["data"]["invoices"][inv]["status"] != "Processing"
+    assert client.post(f"/api/v1/invoices/{inv}/processings", headers=clerk).status_code == 409  # already processed
+    assert client.post("/api/v1/invoices/INV-0/processings", headers=clerk).status_code == 404
+    assert client.post("/api/v1/demo/invoices", headers=buyer).status_code == 403
+    from app.config import settings
+    monkeypatch.setattr(settings, "app_env", "production")
+    assert client.post("/api/v1/demo/invoices", headers=clerk).status_code == 404  # demo features are off in production
+
+    d = ws(client, clerk)["data"]
+    unread = next(t for t in d["threads"] if t.get("unread"))
+    assert client.patch(f"/api/v1/threads/{unread['id']}", json={"unread": False}, headers=clerk).json().keys() == {"version"}
+    assert not next(t for t in ws(client, clerk)["data"]["threads"] if t["id"] == unread["id"])["unread"]
+    assert client.patch(f"/api/v1/threads/{unread['id']}", json={"unread": True}, headers=clerk).status_code == 422
+    assert any(not n["read"] for n in d["notifications"])
+    n0 = d["notifications"][0]["id"]
+    client.post("/api/v1/notifications/reads", json={"ids": [n0]}, headers=clerk)
+    after = ws(client, clerk)["data"]["notifications"]
+    assert next(n for n in after if n["id"] == n0)["read"] and any(not n["read"] for n in after)
+    client.post("/api/v1/notifications/reads", json={}, headers=clerk)
+    assert all(n["read"] for n in ws(client, clerk)["data"]["notifications"])

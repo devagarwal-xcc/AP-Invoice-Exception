@@ -45,7 +45,7 @@ Errors always look like `{"error": "message", "code"?: "..."}`.
 | `/audit-log?action=` | `GET` (manager) | Append-only: sign-ups, approvals/declines/revocations, document uploads |
 | `/sessions` | `POST` (public) | Sign in, returns `{user, token}` (201). 5 failures lock that email+client for 15 min (429 + `Retry-After`) |
 | `/sessions/current` | `DELETE` | Sign out (204) |
-| `/workspace` | `GET`, `PUT` | The shared state the web app syncs with. `PUT` replaces it, bumps `version`, and returns 409 `stale` if `baseVersion` is not the current one; a non-manager cannot change `settings` through it (403) |
+| `/workspace` | `GET` | The shared state the web app reads (a requester gets only their own requests and what they refer to). **Read-only**: there is no whole-state write; every change is a command below, under the caller's real role, audited and versioned |
 | `/workspace/version` | `GET` | Cheap polling |
 | `/workspace/resets` | `POST` | Re-seed the demo data (201) |
 | `/vendors`, `/vendors/{id}` | `GET` | |
@@ -61,8 +61,11 @@ Errors always look like `{"error": "message", "code"?: "..."}`.
 | `/settings` | `GET`, `PUT` (manager) | `PUT` takes a validated partial patch plus a `label`; changes the rules and re-evaluates every open invoice. Returns the new workspace |
 | `/settings/templates/{key}` | `PUT` (manager) | Replace an email template; refreshes open drafts |
 | `/invoices/{id}/actions` | `POST` (clerk/manager) | `{action: approve | send | escalate | hold | release | reject | override | not_duplicate, reason?, note?, alt?}`. Runs under the signed-in user's real role (a clerk cannot approve a manager-level invoice: 403). Returns `{version, data, toasts}` |
+| `/demo/invoices`, `/invoices/{id}/processings` | `POST` (clerk/manager) | Demo flow: a supplier invoice arrives, then extraction + the agent's decision. 404 when `APP_ENV=production` |
+| `/threads/{id}` | `PATCH` | `{"unread": false}`: mark a thread read (requesters: own threads only) |
+| `/notifications/reads` | `POST` (clerk/manager) | `{ids?}`: mark notifications read |
 | `/invoices/bulk-actions` | `POST` (clerk/manager) | `{action: "approve", invoiceIds}` |
-| `/invoices/{id}/draft` | `PATCH` (clerk/manager) | Edit the draft email (marks it edited) |
+| `/invoices/{id}/draft` | `PATCH` (clerk/manager) | Edit the draft email (marks it edited). Returns only `{version}` (it is called while typing) |
 | `/invoices/{id}/draft-resets` | `POST` (clerk/manager) | Restore the agent's draft |
 | `/catalog` | `GET` | |
 | `/assistant/query?q=` | `GET` (clerk/manager) | Invoice assistant: status, diagnosis, next step and latest buyer/supplier updates for an invoice or PO number. Read-only, deterministic, from stored data |
@@ -100,7 +103,7 @@ tests/           pytest (in-memory SQLite)
 
 ## Rules engine and parity tests
 
-`app/domain` is a Python port of the browser's agent rules. `tests/test_engine_parity.py` requires it to reproduce the TypeScript results exactly: all 50 seeded classifications, five rule-change scenarios (audit text and feed entries included), 25 assistant answers and 25 human-decision scenarios, 14 document confirm/discard scenarios and 9 reply/follow-up scenarios, all run through the real store with a fixed clock (`test_actions_parity.py`, `test_documents_parity.py`), from golden data written by `npm run seed:export` in `frontend/` (regenerate seed and golden together, always).
+`app/domain` is a Python port of the browser's agent rules. `tests/test_engine_parity.py` requires it to reproduce the TypeScript results exactly: all 50 seeded classifications, five rule-change scenarios (audit text and feed entries included), 25 assistant answers and 25 human-decision, 14 document, 9 reply/follow-up and 2 demo-flow scenarios, all run through the real store with a fixed clock (`test_actions_parity.py`, `test_documents_parity.py`), from golden data written by `npm run seed:export` in `frontend/` (regenerate seed and golden together, always).
 
 ## Seed data
 
@@ -109,7 +112,7 @@ tests/           pytest (in-memory SQLite)
 ## Known gaps
 
 - The workspace is still one versioned JSON document that the web app saves whole (and the agent rules still run in the browser). Real tables, per-record writes and a server-side matching engine are the next phases (see CLAUDE.md). Until then a requester can read the whole workspace through `/workspace`.
-- Still in the browser (saved through `PUT /workspace`): processing a new invoice (demo), notification read-state, and draft keystroke edits. Because the workspace save still exists, a determined user could write decisions through it; it goes away when those last flows move to the server. A requester can still read the whole workspace through `/workspace`.
+- The agent rules still exist twice (TypeScript in the browser's local store, Python here) on purpose: the TypeScript copy is the parity oracle for the tests and runs the offline smoke tests. The browser never writes state itself in normal use.
 - `GmailProvider` is written against the Gmail API but has not been run (no credentials yet); everything else in the mail layer is tested against the fake provider. There is no automatic follow-up timer yet: follow-ups are sent by a person (the doc requires human approval before sending).
 - RapidOCR needs a Python version ONNX Runtime supports (3.9-3.13). On 3.14+ it cannot install: scans fall back to manual entry. Extraction runs inside the request (a job queue is planned).
 - LLM and Gmail adapters are not built yet; `.env` already has their slots.

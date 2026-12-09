@@ -230,4 +230,28 @@ for (const sc of RS) {
 }
 console.log('wrote', write('tests/golden/replies_golden.json', { now, scenarios: replyGolden }));
 
+// ---- Demo flow: "process new invoice" through the real store (animations sped up), fixed clock ----
+const demoGolden: unknown[] = [];
+for (const [name, runs] of [['demo_first_template', 1], ['demo_every_template', state.catalog.newInvoiceTemplates.length]] as const) {
+  const base = structuredClone(pickPersisted(state));
+  useStore.getState().hydrate(structuredClone(base), 1);
+  useStore.setState({ role: 'clerk', toasts: [], speed: 1000 as never });
+  const outcomes: unknown[] = [];
+  for (let i = 0; i < runs; i++) {
+    await useStore.getState().processNewInvoice();
+    const p = useStore.getState().processing;
+    outcomes.push({ result: p?.result, tone: p?.tone });
+  }
+  const after = useStore.getState();
+  const diffMap = (a: Record<string, unknown>, b: Record<string, unknown>) => Object.fromEntries(Object.entries(a).filter(([k, v]) => js(v) !== js(b[k])));
+  const seen = (arr: { id: string }[]) => new Set(arr.map((x) => x.id));
+  const bA = seen(base.audit), bF = seen(base.feed), bN = seen(base.notifications);
+  demoGolden.push({
+    name, runs, outcomes, changedInvoices: diffMap(after.invoices, base.invoices), changedPos: diffMap(after.pos, base.pos), changedGrns: diffMap(after.grns, base.grns), counters: after.counters,
+    newAudit: stripIds(after.audit.filter((a) => !bA.has(a.id))), newFeed: stripIds(after.feed.filter((f) => !bF.has(f.id))), newNotifications: stripIds(after.notifications.filter((n) => !bN.has(n.id))),
+    toasts: after.toasts.map((t) => [t.tone, t.title, t.message ?? null]),
+  });
+}
+console.log('wrote', write('tests/golden/demo_golden.json', { now, scenarios: demoGolden }));
+
 console.log('wrote', write('tests/golden/engine_golden.json', { now, classify: classifyGolden, scenarios, assistant }));

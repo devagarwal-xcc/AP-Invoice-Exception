@@ -29,14 +29,8 @@ def test_only_a_manager_can_edit_settings_by_any_route(client, clerk, buyer, man
     assert put_settings(client, clerk, priceTolPct=9).status_code == 403
     assert put_settings(client, buyer, priceTolPct=9).status_code == 403
     assert client.put("/api/v1/settings", json={"priceTolPct": 9}).status_code == 401
-    ws = client.get("/api/v1/workspace", headers=clerk).json()
-    # a clerk saving the workspace unchanged is fine; changing Settings through it is not
-    assert client.put("/api/v1/workspace", json={"data": ws["data"]}, headers=clerk).status_code == 200
-    ws["data"]["settings"]["priceTolPct"] = 50
-    assert client.put("/api/v1/workspace", json={"data": ws["data"]}, headers=clerk).status_code == 403
-    assert client.put("/api/v1/workspace", json={"data": ws["data"]}, headers=buyer).status_code == 403
-    assert client.put("/api/v1/workspace", json={"data": ws["data"]}, headers=manager).status_code == 200
-    assert client.get("/api/v1/settings", headers=clerk).json()["priceTolPct"] == 50
+    assert client.put("/api/v1/workspace", json={"data": {}}, headers=manager).status_code == 405  # no back door around the rule
+    assert client.get("/api/v1/settings", headers=clerk).json()["priceTolPct"] != 50
 
 
 def test_assistant_answers_from_stored_data(client, clerk, manager):

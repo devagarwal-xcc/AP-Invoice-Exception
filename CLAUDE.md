@@ -31,7 +31,7 @@ Backend (from `backend/`, venv at `.venv`):
 uvicorn app.main:app --reload --port 4000     # docs at /api/docs
 docker compose up -d                          # (repo root) PostgreSQL + MinIO; set DATABASE_URL in .env to use it
 python -m app.migrate                         # apply migrations (also runs at startup)
-pytest                                        # in-memory SQLite + fake OCR/mail, 117 tests
+pytest                                        # in-memory SQLite + fake OCR/mail, 120 tests
 ```
 
 Frontend (from `frontend/`):
@@ -57,11 +57,11 @@ The frontend still runs the agent rules in the browser and persists its whole st
 
 Planned direction: real tables per resource, per-record writes, agent rules moved server-side, 409 on stale `baseVersion`. Do this incrementally and keep the frontend working.
 
-## Rules live in two places (until phase 3 is done)
+## Rules live in two places (on purpose)
 
-In the browser, `useStore` has a `serverMode` flag set once the backend answers: decisions then call `/api/v1/invoices/{id}/actions` etc. and hydrate from the response. With the flag off (smoke tests, the golden exporter) the local TypeScript implementations run; they are the parity oracle. A stale `PUT /workspace` gets 409, so an old tab cannot undo a server decision.
+In the browser, `useStore` has a `serverMode` flag set once the backend answers: decisions then call `/api/v1/invoices/{id}/actions` etc. and hydrate from the response. With the flag off (smoke tests, the golden exporter) the local TypeScript implementations run; they are the parity oracle. There is no whole-state write: every change is a server command, so an old tab cannot undo a decision; the browser only polls the version and re-reads.
 
-The agent rules exist in TypeScript (`frontend/src/agent/engine.ts`, `store/ops.ts`, `agent/chat.ts`) and Python (`backend/app/domain/`). Change one, change the other, then run `npm run seed:export` and `pytest`: the parity tests fail if they drift. The end state is the browser calling server endpoints and the TypeScript copy being deleted.
+The agent rules exist in TypeScript (`frontend/src/agent/engine.ts`, `store/ops.ts`, `agent/chat.ts`) and Python (`backend/app/domain/`). Change one, change the other, then run `npm run seed:export` and `pytest`: the parity tests fail if they drift. The TypeScript copy is kept as the parity oracle (golden data comes from running it) and for the offline smoke tests; production behaviour is the Python one.
 
 ## Conventions
 
@@ -78,7 +78,7 @@ The agent rules exist in TypeScript (`frontend/src/agent/engine.ts`, `store/ops.
 | 1 | Identity and access: revocable + expiring sessions, audit log, lockout, role gating | done |
 | 2 | Extraction: PyMuPDF -> OCR cascade, per-page/field method, magic-byte checks, hash reuse | done (RapidOCR untested on a real scan: needs Python <= 3.13) |
 | 3 | Real tables for vendors/POs/GRNs/invoices/threads/exceptions/settings; frontend per-record calls | next |
-| 4 | Server-side matching, duplicate detection, classification, agent runner, assistant; **human decisions as server commands** (approve/send/escalate/hold/release/reject/override/not-duplicate, draft reset, bulk, rule + template changes) under the real session role; frontend wired to them ("server mode") | done, parity-tested (25 decision scenarios). Documents too: upload registers in the workspace, confirm/discard + PO linking + late-arrival re-checks are server commands (14 parity scenarios). Replies, follow-ups and requester answers too (phase 6). Still local: new-invoice demo, draft keystrokes, notification read-state |
+| 4 | Server-side matching, duplicate detection, classification, agent runner, assistant; **human decisions as server commands** (approve/send/escalate/hold/release/reject/override/not-duplicate, draft reset, bulk, rule + template changes) under the real session role; frontend wired to them ("server mode") | done, parity-tested (25 decision scenarios). Documents too: upload registers in the workspace, confirm/discard + PO linking + late-arrival re-checks are server commands (14 parity scenarios). Replies, follow-ups, requester answers, demo flow, read-state and draft edits too: **`PUT /workspace` is gone**, the browser never writes state. |
 | 5 | LLM gateway (Claude) | needs `ANTHROPIC_API_KEY` |
 | 6 | Communication: mail adapter (fake + Gmail), outbox with failed/retry (no duplicate sends), follow-ups that continue the email thread, in-app requester replies, inbound webhook + Gmail poller with dedupe, replies/follow-ups ported with parity | built and tested against the fake provider; **GmailProvider not run until credentials are in `.env`**. Not done: automatic follow-up timers |
 | 7 | Exception queue, reports, dashboard metrics, assistant endpoint, SSE | planned |
@@ -95,3 +95,4 @@ Work happens on branch `feature/fastapi-backend`; nothing is pushed to `main`.
 - 2026-12-09: Phase 4c: human decisions are server commands (real role from the session, row-locked, audited); store wired to them; verified in a real browser (clerk approves in the UI, audit shows the clerk). Known prototype strings kept for parity: escalation text names Daniel Weber, and the escalation target is not yet a configurable manager. 80 tests pass.
 - 2026-12-09: Phase 4e: documents: upload registers in the workspace (audited), `POST /documents/{id}/confirmations|discards` replace the browser logic (form re-validated server-side). Verified in a real browser: upload a PDF, confirm on the review screen, invoice created and matched. 98 tests pass.
 - 2026-12-09: Phase 6: mail layer. Emails go through a provider adapter via an outbox (queued -> sent/failed, retry never duplicates); replies/follow-ups/requester answers are server commands (9 parity scenarios); real inbound email is attached and flagged, never auto-resolved; migration 0002 (inbound_mail). Browser-verified: clerk sends, requester confirms in the app, GRN posted, invoice auto-approved. 117 tests pass.
+- 2026-12-09: Last browser-only flows moved to the server (demo invoice flow, read-state, draft edits via debounced PATCH); `PUT /workspace` removed; requesters get a filtered workspace (own threads + what they reference). Browser-verified: draft edit persists through reload, requester view works. 120 tests pass.

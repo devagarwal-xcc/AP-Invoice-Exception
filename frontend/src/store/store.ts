@@ -937,6 +937,8 @@ ${t.counterpartName.split(' ')[0]}`;
         if (s.replyProcessing?.threadId === threadId) s.replyProcessing = null;
       });
     };
+    const draftQueue: Record<string, Partial<Pick<DraftEmail, 'to' | 'cc' | 'subject' | 'body'>>> = {};
+    const draftTimers: Record<string, ReturnType<typeof setTimeout>> = {};
     const viaServer = <K extends keyof Actions>(k: K, remote: Actions[K]): Actions[K] =>
       ((...a: unknown[]) => ((get().serverMode ? remote : base[k]) as (...x: unknown[]) => unknown)(...a)) as Actions[K];
     const decide = (id: string, body: Parameters<typeof api.invoiceAction>[1]) => void runRemote(() => api.invoiceAction(id, body));
@@ -976,6 +978,81 @@ ${t.counterpartName.split(' ')[0]}`;
         }
       }),
       discardDocument: viaServer('discardDocument', (id, reason) => void runRemote(() => api.discardDocument(id, reason))),
+      processNewInvoice: viaServer('processNewInvoice', async () => {
+        const st = get();
+        if (!st.loaded) return;
+        if (st.processing && !st.processing.done) {
+          get().toast('warning', 'Agent is busy', 'Wait for the current invoice to finish processing');
+          return;
+        }
+        const epoch = st.epoch;
+        let id: string;
+        try {
+          const r = await api.demoInvoice();
+          id = r.invoiceId;
+          get().hydrate(r.data, r.version);
+        } catch (e) {
+          get().toast('error', 'That could not be done', (e as Error).message);
+          return;
+        }
+        set((s) => {
+          s.processing = { invoiceId: id, step: 0, done: false };
+        });
+        for (let step = 1; step <= 4; step++) {
+          await wait(600);
+          if (get().epoch !== epoch) return;
+          set((s) => {
+            if (s.processing) s.processing.step = step;
+          });
+        }
+        try {
+          const r = await api.processInvoice(id);
+          get().hydrate(r.data, r.version);
+          set((s) => {
+            for (const t of r.toasts) pushToast(s, t.tone, t.title, t.message);
+            s.processing = { invoiceId: id, step: 4, done: true, result: r.result, tone: r.tone };
+          });
+        } catch (e) {
+          set((s) => {
+            s.processing = null;
+            pushToast(s, 'error', 'That could not be done', (e as Error).message);
+          });
+          return;
+        }
+        setTimeout(() => {
+          const p = get().processing;
+          if (p && p.invoiceId === id && p.done && get().epoch === epoch) get().dismissProcessing();
+        }, 6000);
+      }),
+      markThreadRead: (id) => {
+        base.markThreadRead(id);
+        if (get().serverMode) void api.markThreadRead(id).then((r) => set((s) => void (s.serverVersion = r.version))).catch(() => undefined);
+      },
+      markNotificationRead: (id) => {
+        base.markNotificationRead(id);
+        if (get().serverMode) void api.markNotificationsRead([id]).then((r) => set((s) => void (s.serverVersion = r.version))).catch(() => undefined);
+      },
+      markAllNotificationsRead: () => {
+        base.markAllNotificationsRead();
+        if (get().serverMode) void api.markNotificationsRead().then((r) => set((s) => void (s.serverVersion = r.version))).catch(() => undefined);
+      },
+      // Typing in a draft stays instant; the server gets the accumulated edit shortly after the last keystroke.
+      updateDraft: (id, patch) => {
+        base.updateDraft(id, patch);
+        if (!get().serverMode) return;
+        if (!draftQueue[id]) syncFlags.pendingWrites++;
+        draftQueue[id] = { ...draftQueue[id], ...patch };
+        clearTimeout(draftTimers[id]);
+        draftTimers[id] = setTimeout(() => {
+          const body = draftQueue[id];
+          delete draftQueue[id];
+          void api
+            .patchDraft(id, body as Record<string, string>)
+            .then((r) => set((s) => void (s.serverVersion = r.version)))
+            .catch((e: Error) => get().toast('error', 'Draft not saved', e.message))
+            .finally(() => void (syncFlags.pendingWrites = Math.max(0, syncFlags.pendingWrites - 1)));
+        }, 600);
+      },
       sendFollowUp: viaServer('sendFollowUp', (threadId) => void runRemote(() => api.followUp(threadId))),
       retryDelivery: (threadId, messageId) => void runRemote(() => api.retryDelivery(threadId, messageId)),
       simulateReply: viaServer('simulateReply', (threadId) => serverReply(threadId, 1400, () => api.simulatedReply(threadId))),

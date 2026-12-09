@@ -54,9 +54,7 @@ class WorkspaceOut(WorkspaceVersion):
     data: dict[str, Any]
 
 
-class WorkspaceSave(BaseModel):
-    baseVersion: int | None = None
-    data: dict[str, Any] = Field(...)
+
 
 
 class SettingsPatch(BaseModel):
@@ -135,3 +133,11 @@ class DiscardIn(BaseModel):
 
 class ReplyIn(BaseModel):
     body: str = Field(min_length=1, max_length=5000)
+
+
+class ThreadPatch(BaseModel):
+    unread: Literal[False]  # the only thing a person can change: mark it read
+
+
+class NotificationsRead(BaseModel):
+    ids: list[str] | None = Field(None, max_length=500)  # omit to mark every notification read

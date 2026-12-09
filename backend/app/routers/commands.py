@@ -10,6 +10,10 @@ POST /threads/{id}/follow-ups      send a follow-up on a thread awaiting a reply
 POST /threads/{id}/replies        a requester answers a request from inside the app (applies the outcome)
 POST /threads/{id}/simulated-replies  demo only (MAIL_PROVIDER=fake): the other side answers
 POST /threads/{tid}/messages/{mid}/deliveries  retry an email that failed to send
+POST /demo/invoices              demo: a supplier invoice arrives (not available when APP_ENV=production)
+POST /invoices/{id}/processings  demo: extraction + the agent's decision for an invoice in Processing
+PATCH /threads/{id}              mark a thread read
+POST /notifications/reads        mark notifications read
 POST /documents/{id}/confirmations confirm a reviewed document: creates the PO / GRN / invoice, links by PO number, re-checks waiting invoices
 POST /documents/{id}/discards    discard a document with a reason
 PUT  /settings                   manager: change rules, re-evaluate open invoices
@@ -24,17 +28,18 @@ from fastapi import APIRouter
 from ..deps import DB, STAFF, CurrentUser, require_roles
 from .. import outbox
 from ..config import settings
-from ..domain import actions, documents as docs, replies
+from ..domain import actions, demo, documents as docs, replies
+from ..domain.demo import visible_to_requester
 from ..domain.actions import ActionError, make_ctx
 from ..errors import ApiError
 from ..models import User, now_iso
-from ..schemas import ReplyIn, BulkAction, DiscardIn, DocForm, DraftPatch, InvoiceAction, SettingsPatch, TemplateIn
+from ..schemas import NotificationsRead, ReplyIn, ThreadPatch, BulkAction, DiscardIn, DocForm, DraftPatch, InvoiceAction, SettingsPatch, TemplateIn
 from .workspace import get_ws
 
 router = APIRouter(tags=["commands"])
 
 
-def run(db, user: User, fn: Callable[[dict, dict, int], dict | None]) -> dict[str, Any]:
+def run(db, user: User, fn: Callable[[dict, dict, int], dict | None], slim: bool = False) -> dict[str, Any]:
     ws = get_ws(db, lock=True)
     data = copy.deepcopy(ws.data)
     before = outbox.message_ids(data)
@@ -48,6 +53,10 @@ def run(db, user: User, fn: Callable[[dict, dict, int], dict | None]) -> dict[st
     ws.version, ws.updated_at, ws.data = ws.version + 1, now_iso(), data
     db.commit()
     data, version, failures = outbox.flush(db)
+    if slim:  # frequent tiny writes (typing in a draft, marking read): no need to ship the whole workspace back
+        return {"version": version}
+    if user.role == "requester":
+        data = visible_to_requester(data, user.email)
     return {"version": version, "data": data, "toasts": [*ctx["toasts"], *failures], **extra}
 
 
@@ -75,7 +84,7 @@ def invoice_action(invoice_id: str, body: InvoiceAction, db: DB, user: CurrentUs
 
 @router.patch("/invoices/{invoice_id}/draft", dependencies=[STAFF])
 def edit_draft(invoice_id: str, body: DraftPatch, db: DB, user: CurrentUser):
-    return run(db, user, lambda ctx, data, now: actions.update_draft(ctx, _invoice(data, invoice_id), body.model_dump(exclude_none=True), now))
+    return run(db, user, lambda ctx, data, now: actions.update_draft(ctx, _invoice(data, invoice_id), body.model_dump(exclude_none=True), now), slim=True)
 
 
 @router.post("/invoices/{invoice_id}/draft-resets", status_code=201, dependencies=[STAFF])
@@ -144,3 +153,36 @@ def retry_delivery(thread_id: str, message_id: str, db: DB):
     if outcome == "already_sent":
         raise ApiError(409, "That email was already sent")
     return {"version": version, "data": data, "toasts": toasts, "outcome": outcome}
+
+
+def _not_in_production() -> None:
+    if settings.app_env == "production":
+        raise ApiError(404, "Not found")
+
+
+@router.post("/demo/invoices", status_code=201, dependencies=[STAFF])
+def demo_invoice(db: DB, user: CurrentUser):
+    _not_in_production()
+    return run(db, user, lambda ctx, data, now: {"invoiceId": demo.create_demo_invoice(ctx, now)})
+
+
+@router.post("/invoices/{invoice_id}/processings", status_code=201, dependencies=[STAFF])
+def process_invoice(invoice_id: str, db: DB, user: CurrentUser):
+    _not_in_production()
+    return run(db, user, lambda ctx, data, now: demo.process_invoice(ctx, invoice_id, now))
+
+
+@router.patch("/threads/{thread_id}")
+def patch_thread(thread_id: str, body: ThreadPatch, db: DB, user: CurrentUser):
+    def go(ctx, data, now):
+        t = replies.find_thread(data, thread_id)
+        if user.role == "requester" and t["counterpartEmail"].lower() != user.email.lower():
+            raise ActionError(403, "That thread is not yours")
+        demo.mark_thread_read(data, thread_id)
+
+    return run(db, user, go, slim=True)
+
+
+@router.post("/notifications/reads", status_code=201, dependencies=[STAFF])
+def read_notifications(body: NotificationsRead, db: DB, user: CurrentUser):
+    return run(db, user, lambda ctx, data, now: demo.mark_notifications_read(data, body.ids), slim=True)
