@@ -5,8 +5,6 @@ node_modules/
 dist/
 *.tsbuildinfo
 
-# Legacy server database + uploads (created on first start from the seed data)
-legacy-server/data/
 *.tmp
 
 # Python (backend)
@@ -47,4 +45,4 @@ Thumbs.db
 *.pdf
 
 # Sample documents for the Upload page are part of the project
-!legacy-server/seed/sample-docs/*.pdf
+!backend/app/seed/sample-docs/*.pdf

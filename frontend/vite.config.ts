@@ -1,12 +1,12 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
-// The web app talks to the prototype backend (server/index.ts, port 4000) through /api.
-const api = { '/api': { target: 'http://localhost:4000', changeOrigin: true } };
+// The web app talks to the FastAPI backend (backend/, port 8000, or API_PORT) through /api/v1.
+const proxy = { '/api/v1': { target: `http://localhost:${process.env.API_PORT ?? 8000}`, changeOrigin: true } };
 
 export default defineConfig({
   plugins: [react()],
-  server: { port: 5173, open: false, proxy: api },
-  preview: { port: 4173, proxy: api },
+  server: { port: 5173, open: false, proxy },
+  preview: { port: 4173, proxy },
   build: { chunkSizeWarningLimit: 1500 },
 });

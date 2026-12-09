@@ -298,10 +298,16 @@ export function InboxPage() {
               {shown.length === 0 && (
                 <tr>
                   <td colSpan={8} className="td py-14 text-center text-muted">
-                    No invoices match these filters.{' '}
-                    <button type="button" className="font-medium text-primary hover:underline" onClick={clearAll}>
-                      Clear all filters
-                    </button>
+                    {chips.length > 0 ? (
+                      <>
+                        No invoices match these filters.{' '}
+                        <button type="button" className="font-medium text-primary hover:underline" onClick={clearAll}>
+                          Clear all filters
+                        </button>
+                      </>
+                    ) : (
+                      'No invoices yet. New invoices appear here as soon as they are received or uploaded.'
+                    )}
                   </td>
                 </tr>
               )}

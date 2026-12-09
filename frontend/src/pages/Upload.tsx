@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { AlertTriangle, ArrowRight, Download, FileText, FileUp, Image as ImageIcon, Link2, Loader2, Plus, UploadCloud } from 'lucide-react';
 import { useStore } from '../store/store';
 import { navigate } from '../router';
-import { api, type SampleSetInfo } from '../store/api';
+import { v1, type SampleSetInfo } from '../store/api';
 import { DOC_TYPE_LABEL } from '../store/documents';
 import { Badge, Button, Card, EmptyState, MonoLabel, Segmented, Tooltip, cx } from '../components/ui';
 import { fmtRelative } from '../agent/format';
@@ -36,7 +36,7 @@ interface Pending {
 export function UploadPage() {
   const documents = useStore((s) => s.documents);
   const vendors = useStore((s) => s.vendors);
-  const addUploadedDocument = useStore((s) => s.addUploadedDocument);
+  const uploadDocument = useStore((s) => s.uploadDocument);
   const toast = useStore((s) => s.toast);
   const [typeHint, setTypeHint] = useState<'auto' | DocType>('auto');
   const [pending, setPending] = useState<Pending[]>([]);
@@ -46,7 +46,7 @@ export function UploadPage() {
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    api.samples().then(setSamples).catch(() => setSamples([]));
+    v1.samples().then(setSamples).catch(() => setSamples([]));
   }, []);
 
   const counts = useMemo(() => {
@@ -63,8 +63,7 @@ export function UploadPage() {
       const key = `${f.name}-${Math.random()}`;
       setPending((p) => [...p, { key, name: f.name }]);
       try {
-        const res = await api.uploadDocument(f.blob, f.name);
-        ids.push(addUploadedDocument(res, typeHint === 'auto' ? undefined : typeHint));
+        ids.push(await uploadDocument(f.blob, f.name, typeHint === 'auto' ? undefined : typeHint));
         setPending((p) => p.filter((x) => x.key !== key));
       } catch (e) {
         setPending((p) => p.map((x) => (x.key === key ? { ...x, error: (e as Error).message } : x)));
@@ -90,7 +89,7 @@ export function UploadPage() {
     const blobs: { blob: Blob; name: string }[] = [];
     for (const f of files) {
       try {
-        blobs.push({ blob: await api.sampleFile(f), name: f });
+        blobs.push({ blob: await v1.sampleFile(f), name: f });
       } catch (e) {
         toast('error', 'Sample not available', (e as Error).message);
       }

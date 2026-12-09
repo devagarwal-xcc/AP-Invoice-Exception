@@ -1,0 +1,284 @@
+[
+  {
+    "id": "S1",
+    "title": "Complete set: everything matches",
+    "description": "PO, goods receipt and invoice from Summit Safety Gear agree on every line.",
+    "steps": [
+      "Upload the PO",
+      "Upload the goods receipt",
+      "Upload the invoice"
+    ],
+    "expect": "Matched. Under $5,000 and high confidence, so the agent auto-approves it for payment release.",
+    "files": [
+      {
+        "file": "s1-summit-po-8101.pdf",
+        "type": "po",
+        "format": "pdf",
+        "number": "PO-8101"
+      },
+      {
+        "file": "s1-summit-grn-8501.pdf",
+        "type": "grn",
+        "format": "pdf",
+        "number": "GRN-8501"
+      },
+      {
+        "file": "s1-summit-invoice-SSG-61001.pdf",
+        "type": "invoice",
+        "format": "pdf",
+        "number": "SSG-61001"
+      }
+    ]
+  },
+  {
+    "id": "S2",
+    "title": "Invoice first, goods receipt later",
+    "description": "Helios Industrial Supply invoices before the warehouse has posted the goods receipt.",
+    "steps": [
+      "Upload the PO",
+      "Upload the invoice: the agent flags Missing GRN",
+      "Upload the goods receipt: the agent re-checks the waiting invoice"
+    ],
+    "expect": "Missing GRN at first, then Matched automatically when the goods receipt is uploaded.",
+    "files": [
+      {
+        "file": "s2-helios-po-8102.pdf",
+        "type": "po",
+        "format": "pdf",
+        "number": "PO-8102"
+      },
+      {
+        "file": "s2-helios-invoice-HIS-71002.pdf",
+        "type": "invoice",
+        "format": "pdf",
+        "number": "HIS-71002"
+      },
+      {
+        "file": "s2-helios-grn-8502.pdf",
+        "type": "grn",
+        "format": "pdf",
+        "number": "GRN-8502"
+      }
+    ]
+  },
+  {
+    "id": "S3",
+    "title": "Price variance",
+    "description": "Meridian Chemicals bills glycerine at €90.10 instead of the PO price of €85.00 (+6%).",
+    "steps": [
+      "Upload the PO",
+      "Upload the goods receipt",
+      "Upload the invoice"
+    ],
+    "expect": "Price variance exception (over the 2% tolerance) with a drafted price query to the supplier.",
+    "files": [
+      {
+        "file": "s3-meridian-po-8103.pdf",
+        "type": "po",
+        "format": "pdf",
+        "number": "PO-8103"
+      },
+      {
+        "file": "s3-meridian-grn-8503.pdf",
+        "type": "grn",
+        "format": "pdf",
+        "number": "GRN-8503"
+      },
+      {
+        "file": "s3-meridian-invoice-MC-51003.pdf",
+        "type": "invoice",
+        "format": "pdf",
+        "number": "MC-51003"
+      }
+    ]
+  },
+  {
+    "id": "S4",
+    "title": "Short delivery",
+    "description": "Atlas Electrical invoices 50 LED panels but the goods receipt shows only 44 arrived.",
+    "steps": [
+      "Upload the PO",
+      "Upload the goods receipt",
+      "Upload the invoice"
+    ],
+    "expect": "Qty mismatch exception (6 panels short) with a drafted quantity query to the supplier.",
+    "files": [
+      {
+        "file": "s4-atlas-po-8104.pdf",
+        "type": "po",
+        "format": "pdf",
+        "number": "PO-8104"
+      },
+      {
+        "file": "s4-atlas-grn-8504.pdf",
+        "type": "grn",
+        "format": "pdf",
+        "number": "GRN-8504"
+      },
+      {
+        "file": "s4-atlas-invoice-AE-61004.pdf",
+        "type": "invoice",
+        "format": "pdf",
+        "number": "AE-61004"
+      }
+    ]
+  },
+  {
+    "id": "S5",
+    "title": "Goods receipt arrives before the PO",
+    "description": "The warehouse already uploaded GRN-8506 (see DOC-0001, \"Waiting for PO-8106\"). The PO and invoice from Nordic Office Supplies come later.",
+    "steps": [
+      "(GRN-8506 is already in the system, waiting)",
+      "Upload the PO: the waiting goods receipt links automatically",
+      "Upload the invoice"
+    ],
+    "expect": "The PO links the waiting goods receipt; the invoice then matches all three.",
+    "files": [
+      {
+        "file": "s5-nordic-grn-8506.pdf",
+        "type": "grn",
+        "format": "pdf",
+        "number": "GRN-8506"
+      },
+      {
+        "file": "s5-nordic-po-8106.pdf",
+        "type": "po",
+        "format": "pdf",
+        "number": "PO-8106"
+      },
+      {
+        "file": "s5-nordic-invoice-NOS-81006.pdf",
+        "type": "invoice",
+        "format": "pdf",
+        "number": "NOS-81006"
+      }
+    ]
+  },
+  {
+    "id": "S6",
+    "title": "Invoice without a PO number",
+    "description": "Pinecrest Facilities invoices cleaning work with no PO reference (also seeded as DOC-0002, waiting for review).",
+    "steps": [
+      "Upload the invoice"
+    ],
+    "expect": "Missing PO exception with a drafted PO request to the requester.",
+    "files": [
+      {
+        "file": "s6-pinecrest-invoice-PF-91007.pdf",
+        "type": "invoice",
+        "format": "pdf",
+        "number": "PF-91007"
+      }
+    ]
+  },
+  {
+    "id": "S7",
+    "title": "Duplicate invoice",
+    "description": "Brightline Packaging sends invoice BP-45694 again. It is already in the system as INV-2226.",
+    "steps": [
+      "Upload the invoice"
+    ],
+    "expect": "Duplicate: the agent puts it on hold as a likely duplicate of INV-2226.",
+    "files": [
+      {
+        "file": "s7-brightline-invoice-BP-45694-copy.pdf",
+        "type": "invoice",
+        "format": "pdf",
+        "number": "BP-45694"
+      }
+    ]
+  },
+  {
+    "id": "S8",
+    "title": "High value: needs the manager",
+    "description": "Orion Metals invoices €12,672 of titanium plate. Everything matches, but it is over the $5,000 manager threshold.",
+    "steps": [
+      "Upload the PO",
+      "Upload the goods receipt",
+      "Upload the invoice"
+    ],
+    "expect": "Matched but escalated: \"Requires manager approval\" for Priya; Daniel can approve it.",
+    "files": [
+      {
+        "file": "s8-orion-po-8108.pdf",
+        "type": "po",
+        "format": "pdf",
+        "number": "PO-8108"
+      },
+      {
+        "file": "s8-orion-grn-8508.pdf",
+        "type": "grn",
+        "format": "pdf",
+        "number": "GRN-8508"
+      },
+      {
+        "file": "s8-orion-invoice-OM-61008.pdf",
+        "type": "invoice",
+        "format": "pdf",
+        "number": "OM-61008"
+      }
+    ]
+  },
+  {
+    "id": "S9",
+    "title": "New supplier",
+    "description": "Granite Tool Co. is not in the system yet. The review screen creates the supplier.",
+    "steps": [
+      "Upload the PO (choose \"New supplier\" in review)",
+      "Upload the goods receipt",
+      "Upload the invoice"
+    ],
+    "expect": "The supplier is created on the first upload; the invoice then matches and is auto-approved.",
+    "files": [
+      {
+        "file": "s9-granite-po-8109.pdf",
+        "type": "po",
+        "format": "pdf",
+        "number": "PO-8109"
+      },
+      {
+        "file": "s9-granite-grn-8509.pdf",
+        "type": "grn",
+        "format": "pdf",
+        "number": "GRN-8509"
+      },
+      {
+        "file": "s9-granite-invoice-GTC-1009.pdf",
+        "type": "invoice",
+        "format": "pdf",
+        "number": "GTC-1009"
+      }
+    ]
+  },
+  {
+    "id": "S10",
+    "title": "Scanned invoice (cannot be read)",
+    "description": "Kestrel IT Services sends a scanned image. The prototype cannot read images, so the clerk types the fields in.",
+    "steps": [
+      "Upload the PO",
+      "Upload the goods receipt",
+      "Upload the scanned invoice and enter its fields by hand (they are visible in the image)"
+    ],
+    "expect": "Manual entry; with the fields typed correctly the invoice matches.",
+    "files": [
+      {
+        "file": "s10-kestrel-po-8110.pdf",
+        "type": "po",
+        "format": "pdf",
+        "number": "PO-8110"
+      },
+      {
+        "file": "s10-kestrel-grn-8510.pdf",
+        "type": "grn",
+        "format": "pdf",
+        "number": "GRN-8510"
+      },
+      {
+        "file": "s10-kestrel-invoice-KIT-71010-scan.png",
+        "type": "invoice",
+        "format": "png",
+        "number": "KIT-71010"
+      }
+    ]
+  }
+]

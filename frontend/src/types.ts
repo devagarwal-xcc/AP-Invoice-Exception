@@ -246,6 +246,23 @@ export interface Toast {
   message?: string;
 }
 
+/** What the FastAPI backend says happened after a command (shown as a toast). */
+export type Notice = Omit<Toast, 'id' | 'message'> & { message?: string | null };
+
+/** A request Accounts Payable sent to the requester (GET /api/v1/my-requests): items and quantities, never prices. */
+export interface RequesterRequest {
+  thread: Thread;
+  invoiceId: string;
+  vendorName: string;
+  vendorRef: string;
+  invoiceDate: number;
+  poNo: string | null;
+  kind: 'grn' | 'po';
+  status: 'Action needed' | 'Answered';
+  needsAnswer: boolean;
+  items: { description: string; qty: number }[];
+}
+
 export interface EmailTemplate {
   name: string;
   subject: string;

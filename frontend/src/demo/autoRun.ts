@@ -56,7 +56,7 @@ async function runF2() {
   S().updateDraft('INV-2207', { body: d.body.replace('Kind regards,', 'We would appreciate the credit note this week so we can capture the early-payment discount.\n\nKind regards,') });
   say('F2', 2, T, 'Priya edits the drafted email: the draft is now tagged "Edited by Priya".');
   await pause(3000);
-  S().sendDraft('INV-2207');
+  await S().sendDraft('INV-2207');
   say('F2', 3, T, 'Priya clicks Approve & Send. The invoice is now Awaiting reply.');
   await pause(2500);
   const t = threadFor('INV-2207');
@@ -74,7 +74,7 @@ async function runF3() {
   navigate('/invoice/INV-2209');
   say('F3', 1, T, 'INV-2209 (Nordic Office Supplies, $1,860.00) has no goods receipt. The agent drafted a delivery confirmation request to Sophie Martin.');
   await pause(3000);
-  S().sendDraft('INV-2209');
+  await S().sendDraft('INV-2209');
   say('F3', 2, T, 'Priya clicks Approve & Send: the request goes to Sophie.');
   await pause(2500);
   S().setRole('requester');
@@ -96,7 +96,7 @@ async function runF4() {
   navigate('/invoice/INV-2210');
   say('F4', 1, T, 'The agent put INV-2210 on hold: likely duplicate of INV-2198 (same vendor, same $4,575.00, same invoice date). Compare them side by side.');
   await pause(4000);
-  S().approve('INV-2210');
+  await S().approve('INV-2210');
   say('F4', 2, T, 'Priya clicks Confirm duplicate: INV-2210 is rejected and the supplier is notified.');
   await pause(3000);
   navigate('/');
@@ -113,7 +113,7 @@ async function runF5() {
   navigate('/queue');
   say('F5', 2, T, 'Switching to Daniel (AP Manager): INV-2215 is pinned under "Awaiting your approval".');
   await pause(3500);
-  S().approve('INV-2215');
+  await S().approve('INV-2215');
   say('F5', 3, T, 'Daniel approves it from the queue.');
   await pause(2500);
   navigate('/invoice/INV-2215');

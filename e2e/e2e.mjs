@@ -27,9 +27,24 @@ const go = async (hash, wait = 700) => {
 };
 const shot = (name) => page.screenshot({ path: `${OUT}/${name}.png` });
 const text = async () => ({ raw: await page.evaluate(() => document.body.innerText), includes(s) { return this.raw.toLowerCase().includes(s.toLowerCase()); } });
-/** click the first visible <button> whose text includes `label` (optionally inside an element containing `within`) */
+/** wait (up to `ms`) until the page text includes `s`: actions go to the backend, so results take a moment */
+const waitText = async (s, ms = 5000) => {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(150)) if ((await text()).includes(s)) return true;
+  return (await text()).includes(s);
+};
+/** click the first visible <button> whose text includes `label` (optionally inside an element containing `within`),
+ *  retrying for up to 4 s while it appears */
 const click = async (label, within) => {
-  const ok = await page.evaluate(
+  let ok = false;
+  for (const end = Date.now() + 4000; !ok && Date.now() < end; ) {
+    ok = await tryClick(label, within);
+    if (!ok) await sleep(150);
+  }
+  if (!ok) console.log(`    (could not click "${label}"${within ? ` within ${within}` : ''})`);
+  return ok;
+};
+const tryClick = async (label, within) => {
+  return page.evaluate(
     (label, within) => {
       const scope = within ? [...document.querySelectorAll('div,section,article,li')].filter((e) => e.innerText?.includes(within)).sort((a, b) => a.innerText.length - b.innerText.length) : [document.body];
       for (const root of scope) {
@@ -44,12 +59,10 @@ const click = async (label, within) => {
     label,
     within ?? null,
   );
-  if (!ok) console.log(`    (could not click "${label}"${within ? ` within ${within}` : ''})`);
-  return ok;
 };
 
 // Start from freshly seeded backend data.
-await fetch(`${BASE}api/reset`, { method: 'POST' });
+await fetch(`${BASE}api/v1/demo/reset`, { method: 'POST', headers: { 'X-User-Role': 'clerk' } });
 await page.goto(BASE, { waitUntil: 'networkidle0' });
 await sleep(1800);
 await shot('01-dashboard');
@@ -62,13 +75,13 @@ check(areaPath > 20, 'resolved-per-day area chart rendered');
 await go('#/queue', 700);
 await click('Why?');
 await sleep(300);
-check((await text()).includes('Checked for duplicates'), 'queue card shows Why reasoning');
+check(await waitText('Checked for duplicates'), 'queue card shows Why reasoning');
 await go('#/', 600);
 console.log('F1');
 await click('Process new invoice');
 await sleep(900);
 await shot('02-f1-processing');
-check((await text()).includes('Agent at work'), 'processing card visible');
+check(await waitText('Agent at work'), 'processing card visible');
 await sleep(2600);
 await shot('03-f1-done');
 let t = await text();
@@ -85,10 +98,10 @@ await page.evaluate(() => {
 await page.keyboard.press('End');
 await page.keyboard.type(' Thank you.');
 await sleep(200);
-check((await text()).includes('Edited by Priya'), 'draft shows "Edited by Priya"');
+check(await waitText('Edited by Priya'), 'draft shows "Edited by Priya"');
 await click('Approve & Send');
 await sleep(500);
-check((await text()).includes('Awaiting reply'), 'INV-2207 awaiting reply');
+check(await waitText('Awaiting reply'), 'INV-2207 awaiting reply');
 await click('Open thread');
 await sleep(600);
 await click('Simulate reply');
@@ -107,7 +120,7 @@ await click('Approve & Send');
 await sleep(400);
 await click('Open thread');
 await sleep(500);
-check((await text()).includes('Simulated mailbox for Sophie Martin'), 'Sophie simulated mailbox card');
+check(await waitText('Simulated mailbox for Sophie Martin'), 'Sophie simulated mailbox card');
 await click('Simulate reply');
 await sleep(3600);
 await go('#/invoice/INV-2209', 800);
@@ -121,7 +134,7 @@ await shot('09-f4-duplicate');
 check((await text()).includes('Side-by-side comparison'), 'duplicate comparison shown');
 await click('Confirm duplicate');
 await sleep(500);
-check((await text()).includes('Rejected (duplicate)'), 'INV-2210 rejected as duplicate');
+check(await waitText('Rejected (duplicate)'), 'INV-2210 rejected as duplicate');
 
 console.log('F5');
 await go('#/queue', 800);
@@ -173,7 +186,7 @@ await sleep(300);
 await page.type('textarea', 'Supplier already agreed the change by phone');
 await click('Reject & move to manual review');
 await sleep(400);
-check((await text()).includes('Manual review'), 'reject moves item to manual review');
+check(await waitText('Manual review'), 'reject moves item to manual review');
 await go('#/settings', 600);
 {
   // permissions.ts: clerk cannot open Settings; direct URL falls back to the Dashboard and the nav item is locked.
@@ -247,6 +260,6 @@ check(!pay, 'no Pay button anywhere');
 check(errors.length === 0, `no console errors${errors.length ? `: ${errors.slice(0, 5).join(' | ')}` : ''}`);
 await browser.close();
 // Leave the backend database clean for the next demo.
-await fetch(`${BASE}api/reset`, { method: 'POST' });
+await fetch(`${BASE}api/v1/demo/reset`, { method: 'POST', headers: { 'X-User-Role': 'clerk' } });
 console.log(failures ? `${failures} FAILURE(S)` : 'E2E PASSED');
 process.exit(failures ? 1 : 0);

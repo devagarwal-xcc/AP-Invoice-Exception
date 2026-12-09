@@ -1,0 +1,9 @@
+# Optional OCR engine for scans and photos (PaddleOCR). Not installed by default.
+#
+# PaddleOCR needs paddlepaddle, which is published for Python 3.9-3.13 (not 3.14+). Either run the backend on
+# Python 3.12/3.13 and install this file into its venv, or install it into a separate Python 3.12 venv and point
+# AP_OCR_PYTHON at that venv's python.exe: the backend then runs the OCR worker (app/documents/ocr_worker.py) there.
+paddlepaddle>=3.0
+paddleocr>=3.0
+pillow>=10.4
+pypdfium2>=4.30

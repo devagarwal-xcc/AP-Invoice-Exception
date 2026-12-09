@@ -30,7 +30,7 @@ import { isClosed, primaryAction } from '../agent/engine';
 import { fmtDate, fmtMoney, fmtDateTime, toUSD } from '../agent/format';
 import { USERS } from '../data/people';
 import type { Invoice } from '../types';
-import { fileUrl } from '../store/api';
+import { useFileUrl } from '../store/useFileUrl';
 
 function DuplicateCompare({ inv, onConfirm, onNotDup }: { inv: Invoice; onConfirm: () => void; onNotDup: () => void }) {
   const invoices = useStore((s) => s.invoices);
@@ -549,13 +549,20 @@ function UploadedFiles({ inv }: { inv: Invoice }) {
               <button type="button" className="min-w-0 truncate text-left text-ink hover:text-primary" onClick={() => navigate(`/upload/${d.id}`)} title={d.fileName}>
                 <span className="font-mono text-[11px] text-label">{d.type === 'invoice' ? 'INV' : d.type.toUpperCase()}</span> {d.number ?? d.fileName}
               </button>
-              <a href={fileUrl(d.fileId)} target="_blank" rel="noreferrer" className="shrink-0 text-[11.5px] font-medium text-primary hover:underline">
-                Open
-              </a>
+              <FileLink doc={d} />
             </li>
           ))}
         </ul>
       )}
     </div>
+  );
+}
+
+function FileLink({ doc }: { doc: { id: string; fileId: string } }) {
+  const url = useFileUrl(doc);
+  return (
+    <a href={url} target="_blank" rel="noreferrer" className="shrink-0 text-[11.5px] font-medium text-primary hover:underline">
+      Open
+    </a>
   );
 }

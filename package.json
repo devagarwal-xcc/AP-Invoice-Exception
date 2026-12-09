@@ -3,30 +3,32 @@
   "private": true,
   "version": "0.2.0",
   "type": "module",
-  "description": "AP Invoice Exception Agent: React frontend, FastAPI backend, legacy Express demo server, end-to-end tests",
+  "description": "AP Invoice Exception Agent: React frontend, FastAPI backend, end-to-end tests",
   "workspaces": [
     "frontend",
-    "legacy-server",
     "e2e"
   ],
   "scripts": {
-    "dev": "concurrently -k -n api,web -c blue,green \"npm:dev:api\" \"npm:dev:web\"",
-    "dev:api": "npm run dev -w legacy-server",
+    "dev": "concurrently -k -n api,web -c blue,green \"npm:backend:dev\" \"npm:dev:web\"",
     "dev:web": "npm run dev -w frontend",
     "build": "npm run typecheck && npm run build -w frontend",
-    "start": "concurrently -k -n api,web -c blue,green \"npm:dev:api\" \"npm run preview -w frontend\"",
-    "typecheck": "npm run typecheck -w frontend && npm run typecheck -w legacy-server",
+    "start": "concurrently -k -n api,web -c blue,green \"npm:backend:serve\" \"npm run preview -w frontend\"",
+    "typecheck": "npm run typecheck -w frontend",
     "smoke": "npm run smoke -w frontend",
     "smoke:render": "npm run render -w frontend",
-    "test:extract": "npm run test:extract -w legacy-server",
-    "samples": "npm run samples -w legacy-server",
-    "db:reset": "npm run db:reset -w legacy-server",
+    "parity:export": "npm run parity:export -w frontend",
+    "test:extract": "npm run test:extract -w frontend",
+    "samples": "npm run samples -w frontend",
+    "db:reset": "node tools/py.mjs db:seed --reset",
     "e2e": "npm run e2e -w e2e",
     "test:requirements": "npm run requirements -w e2e",
     "backend:install": "node tools/py.mjs install",
     "backend:dev": "node tools/py.mjs dev",
+    "backend:serve": "node tools/py.mjs serve",
     "backend:test": "node tools/py.mjs test",
-    "backend:lint": "node tools/py.mjs lint"
+    "backend:lint": "node tools/py.mjs lint",
+    "backend:db:upgrade": "node tools/py.mjs db:upgrade",
+    "backend:db:seed": "node tools/py.mjs db:seed"
   },
   "overrides": {
     "rollup": "npm:@rollup/wasm-node@^4"

@@ -2,7 +2,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { AlertTriangle, ArrowLeft, CheckCircle2, Copy, ExternalLink, FileSearch, Info, Plus, ScanLine, Sparkles, Trash2, XCircle } from 'lucide-react';
 import { useStore } from '../store/store';
 import { navigate } from '../router';
-import { fileUrl } from '../store/api';
+import { useFileUrl } from '../store/useFileUrl';
 import { DOC_NUMBER_LABEL, DOC_TYPE_LABEL, NEW_VENDOR, SOURCES, checkForm, formTotals, grnNumbers, initialForm, type DocForm, type FormLine } from '../store/documents';
 import { Badge, Button, Card, EmptyState, Modal, MonoLabel, Segmented, StatusBadge, cx } from '../components/ui';
 import { AuditLog } from '../components/AuditTrail';
@@ -50,7 +50,7 @@ export function DocumentReview({ id }: { id: string }) {
 }
 
 function Preview({ doc }: { doc: DocRecord }) {
-  const url = fileUrl(doc.fileId);
+  const url = useFileUrl(doc);
   return (
     <Card
       className="sticky top-4"
@@ -68,7 +68,7 @@ function Preview({ doc }: { doc: DocRecord }) {
             <img src={url} alt={doc.fileName} className="w-full rounded-md shadow-card" />
           </div>
         ) : (
-          <iframe title={doc.fileName} src={`${url}#toolbar=0&view=FitH`} className="block h-[calc(100vh-230px)] min-h-[520px] w-full bg-white" />
+          <iframe title={doc.fileName} src={url ? `${url}#toolbar=0&view=FitH` : undefined} className="block h-[calc(100vh-230px)] min-h-[520px] w-full bg-white" />
         )}
       </div>
     </Card>
@@ -107,8 +107,10 @@ function ReviewForm({ doc }: { doc: DocRecord }) {
     return c < 85 ? 'low' : null;
   };
 
-  const confirm = () => {
-    const r = confirmDocument(doc.id, form);
+  const [saving, setSaving] = useState(false);
+  const confirm = async () => {
+    setSaving(true);
+    const r = await confirmDocument(doc.id, form).finally(() => setSaving(false));
     if (!r.ok) return;
     if (r.invoiceId) navigate(`/invoice/${r.invoiceId}`);
     else navigate('/upload');
@@ -349,7 +351,7 @@ function ReviewForm({ doc }: { doc: DocRecord }) {
           </Button>
           <div className="flex items-center gap-3">
             <span className="text-[12px] text-muted">{errors.length ? `Fix ${errors.length} issue${errors.length === 1 ? '' : 's'} to continue` : form.type === 'invoice' ? 'The agent processes it next' : 'Saved and linked by PO number'}</span>
-            <Button variant="primary" disabled={errors.length > 0} onClick={confirm}>
+            <Button variant="primary" disabled={errors.length > 0 || saving} onClick={() => void confirm()}>
               {cta}
             </Button>
           </div>

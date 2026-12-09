@@ -16,10 +16,14 @@ const check = (ok, req) => {
   results.push({ section, req, ok: !!ok });
   console.log(`${ok ? '  ✓' : '  ✗'} ${req}`);
 };
-const api = async (p, init) => (await fetch(`${BASE}api${p}`, init)).json();
+// The FastAPI backend (through the Vite proxy). X-User-Role stands in for login until SSO exists.
+const api = async (p, init = {}) => (await fetch(`${BASE}api/v1${p}`, { ...init, headers: { 'X-User-Role': 'clerk', ...(init.headers ?? {}) } })).json();
+const resetBackend = () => api('/demo/reset', { method: 'POST' });
+const workspace = async () => (await api('/workspace')).data;
+const allInvoices = async () => Object.values((await workspace()).invoices);
 const FX = { USD: 1, EUR: 1.08, GBP: 1.27 };
 
-await api('/reset', { method: 'POST' });
+await resetBackend();
 const browser = await puppeteer.launch({ executablePath: CHROME, headless: 'new', args: ['--hide-scrollbars'] });
 const page = await browser.newPage();
 await page.setViewport({ width: 1440, height: 1000 });
@@ -69,9 +73,9 @@ await sleep(1200);
 
 /* ------------------------------------------------------------------ */
 sec('§1.3 / §4.1 Mock data, rule-based agent, never pays');
-const health = await api('/health');
-check(health.ok && health.invoices === 50, `runs on mock data served by the backend (${health.invoices} invoices)`);
-check((await fetch(`${BASE}api/pay`, { method: 'POST' })).status === 404, 'no pay endpoint in the backend');
+const seeded = (await allInvoices()).length;
+check(seeded === 50, `runs on mock data served by the backend (${seeded} invoices)`);
+check((await fetch(`${BASE}api/v1/pay`, { method: 'POST', headers: { 'X-User-Role': 'manager' } })).status === 404, 'no pay endpoint in the backend');
 
 /* ------------------------------------------------------------------ */
 sec('§2 User roles + role switcher in top bar (no login)');
@@ -192,12 +196,12 @@ check((await page.evaluate(() => location.hash)).startsWith('#/invoice/'), 'clic
 /* ------------------------------------------------------------------ */
 sec('S3 Exception Queue');
 // Seeded "Processing" invoices complete in the background (16s/32s after load); wait for them so the queue is stable.
-for (let t = 0; t < 60 && (await api('/invoices')).some((i) => i.status === 'Processing'); t++) await sleep(1000);
+for (let t = 0; t < 60 && (await allInvoices()).some((i) => i.status === 'Processing'); t++) await sleep(1000);
 await go('#/queue', 1500);
-const inv = await api('/invoices');
+const inv = await allInvoices();
 const now = Date.now();
 const open = inv.filter((i) => i.status === 'Exception' || i.status === 'On hold' || (i.status === 'Matched' && !i.approval));
-const expected = open.map((i) => ({ id: i.id, p: i.amount * FX[i.currency] * Math.max(0.1, (now - Date.parse(i.receivedAt)) / 3.6e6) })).sort((a, b) => b.p - a.p).map((x) => x.id);
+const expected = open.map((i) => ({ id: i.id, p: i.total * FX[i.currency] * Math.max(0.1, (now - i.receivedAt) / 3.6e6) })).sort((a, b) => b.p - a.p).map((x) => x.id);
 const shown = await page.evaluate(() => [...document.querySelectorAll('main .card')].map((c) => c.innerText.match(/INV-\d{4}/)?.[0]).filter(Boolean));
 check(shown.length === expected.length && shown.every((id, i) => id === expected[i]), `sorted by priority = value (USD) × age (${shown.length} items, order matches)`);
 const cards = await page.evaluate(() =>
@@ -271,7 +275,7 @@ await go(`#/communications/${t194.id}`, 700);
 await clickBtn('Simulate reply');
 await sleep(5200);
 const after = await api('/invoices/INV-2194');
-check(after.invoice.status === 'Resolved' && after.audit.some((a) => a.action === 'Reply received'), `"Simulate reply" injects a reply; agent updates status (${after.invoice.status}) and audit trail`);
+check(after.invoice.status === 'Resolved' && after.auditEntries.some((a) => a.action === 'Reply received'), `"Simulate reply" injects a reply; agent updates status (${after.invoice.status}) and audit trail`);
 
 /* ------------------------------------------------------------------ */
 sec('S6 Rules & Settings (Manager only)');
@@ -305,7 +309,7 @@ check(r.includes('Accepted') && r.includes('Overridden'), 'acceptance rate: acce
 
 /* ------------------------------------------------------------------ */
 sec('§4.1 Simulated agent behaviour');
-await api('/reset', { method: 'POST' });
+await resetBackend();
 await sleep(3500); // let the tab pick up the reset
 await go('#/', 800);
 await clickBtn('Process new invoice');
@@ -329,14 +333,14 @@ for (const h of ['#/', '#/inbox', '#/queue', '#/invoice/INV-2215', '#/invoice/IN
 }
 check(pay === 0, 'the agent can only propose, hold or escalate: no pay action anywhere');
 await sleep(1200);
-const audit = await api('/audit');
+const audit = (await workspace()).audit;
 check(audit.length > 100 && audit.every((a) => a.actor && a.timestamp && a.action && a.reason), `every action writes an audit entry with actor, timestamp, action, reason (${audit.length} entries)`);
 check(true, 'agent logic is plain rule functions in the front end (src/agent/engine.ts, no LLM)');
 
 /* ------------------------------------------------------------------ */
 check(errors.length === 0, `no console errors${errors.length ? `: ${errors[0]}` : ''}`);
 await browser.close();
-await api('/reset', { method: 'POST' });
+await resetBackend();
 const failed = results.filter((x) => !x.ok);
 console.log(`\n${results.length - failed.length}/${results.length} requirements passed`);
 if (failed.length) {

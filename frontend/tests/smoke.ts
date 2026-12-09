@@ -1,6 +1,6 @@
 /* Headless smoke test: drives the real store through demo flows F1–F5 and rule changes. */
 import { useStore } from '../src/store/store';
-import { buildInitialState } from '../../legacy-server/seed/buildSeed';
+import { buildInitialState } from './support/buildSeed';
 import { pickPersisted } from '../src/store/persist';
 
 // Load the backend seed straight into the store (no server needed for this test).
@@ -176,8 +176,8 @@ main().catch((e) => {
 /* ------------------------------------------------------------------ */
 async function uploadChecks() {
   const { readFileSync } = await import('node:fs');
-  const { extractDocument } = await import('../../legacy-server/extract');
-  const { SAMPLE_DIR } = await import('../../legacy-server/seed/buildSeed');
+  const { extractDocument } = await import('./support/extract');
+  const { SAMPLE_DIR } = await import('./support/buildSeed');
   const { initialForm, checkForm, NEW_VENDOR } = await import('../src/store/documents');
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -189,7 +189,7 @@ async function uploadChecks() {
     const doc = S().documents.find((d) => d.id === id)!;
     const form = initialForm(S(), doc);
     adjust?.(form);
-    const r = S().confirmDocument(id, form);
+    const r = await S().confirmDocument(id, form);
     // Wait for the agent's processing animation (speed 4x) to finish on invoices
     for (let k = 0; r.invoiceId && k < 40 && inv(r.invoiceId).status === 'Processing'; k++) await sleep(100);
     if (r.invoiceId) await sleep(150);
@@ -239,7 +239,7 @@ async function uploadChecks() {
 
   // S6 the seeded invoice without a PO number
   const d2 = S().documents.find((d) => d.id === 'DOC-0002')!;
-  const r6 = S().confirmDocument('DOC-0002', initialForm(S(), d2));
+  const r6 = await S().confirmDocument('DOC-0002', initialForm(S(), d2));
   for (let k = 0; k < 40 && inv(r6.invoiceId!).status === 'Processing'; k++) await sleep(100);
   check(inv(r6.invoiceId!).exceptionType === 'Missing PO', `S6: DOC-0002 (no PO number) → ${inv(r6.invoiceId!).exceptionType}`);
 
@@ -277,7 +277,7 @@ async function uploadChecks() {
   const blank = S().addUploadedDocument({ fileId: 'sample:x', fileName: 'x.png', mime: 'image/png', size: 1, extraction: { ok: false, message: '', detectedType: null, confidence: 0, fields: {}, fieldConfidence: {}, lines: [] } });
   const bd = S().documents.find((d) => d.id === blank)!;
   const errs = checkForm(S(), bd, initialForm(S(), bd)).filter((c) => c.tone === 'error').map((c) => c.text);
-  check(errs.length >= 2 && S().confirmDocument(blank, initialForm(S(), bd)).ok === false, `empty form is blocked (${errs.length} errors)`);
+  check(errs.length >= 2 && (await S().confirmDocument(blank, initialForm(S(), bd))).ok === false, `empty form is blocked (${errs.length} errors)`);
   const g = await upload('s3-meridian-grn-8503.pdf', (f) => {
     f.number = 'GRN-8599';
     f.lines = [{ description: 'Glycerine USP 99.5% (25kg)', qty: 5, unitPrice: 0 }];
@@ -288,7 +288,7 @@ async function uploadChecks() {
   nv.newVendor.name = 'Summit Safety Gear';
   check(checkForm(S(), bd, nv).some((c) => c.tone === 'warning' && /already exists/.test(c.text)), 'warns when a "new" supplier already exists');
   S().setRole('requester');
-  check(S().confirmDocument(blank, nv).ok === false, 'requester cannot confirm documents');
+  check((await S().confirmDocument(blank, nv)).ok === false, 'requester cannot confirm documents');
   S().setRole('clerk');
   check(!JSON.stringify(S()).match(/"Pay"/), 'still no Pay action after uploads');
 }

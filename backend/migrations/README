@@ -1,0 +1,3 @@
+Database migrations (Alembic). From the repo root: npm run backend:db:upgrade. New migration after changing app/models:
+  cd backend && .venv/Scripts/python -m alembic revision --autogenerate -m "what changed"
+then read and fix the generated file before committing it.

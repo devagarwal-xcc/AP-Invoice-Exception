@@ -10,7 +10,7 @@ async function main() {
   const { renderToString } = await import('react-dom/server');
   const { default: App } = await import('../src/App');
   const { useStore } = await import('../src/store/store');
-  const { buildInitialState } = await import('../../legacy-server/seed/buildSeed');
+  const { buildInitialState } = await import('./support/buildSeed');
   const { pickPersisted } = await import('../src/store/persist');
   useStore.getState().hydrate(pickPersisted(buildInitialState()), 1);
   const errors: string[] = [];

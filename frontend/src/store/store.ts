@@ -1,11 +1,11 @@
 import { create } from 'zustand';
 import { immer } from 'zustand/middleware/immer';
 import type { AppData, Speed } from './state';
-import type { DocType, DraftEmail, EmailTemplate, Invoice, Message, Role, Settings, TemplateKey, Thread, UploadResult } from '../types';
+import type { DocType, DraftEmail, EmailTemplate, Invoice, Message, Notice, RequesterRequest, Role, Settings, TemplateKey, Thread, UploadResult } from '../types';
 import { confirmDocumentDraft, newDocRecord, type ConfirmResult, type DocForm } from './documents';
 import { buildLines, netDays, totals } from './invoiceMath';
 import { emptyData, type PersistedData } from './persist';
-import { api, syncFlags } from './api';
+import { ApiError, isRemote, setRoleSource, syncFlags, v1, type Answer } from './api';
 import { AGENT, addFeed, logAudit, notify, pushToast, reclassifyAll, requesterActor, runAgent, supplierActor, uid, userActor, type ActorRef } from './ops';
 import { primaryAction } from '../agent/engine';
 import { DAY, HOUR, fmtMoney, fmtNum, fmtUnit, fmtDate, round2 } from '../agent/format';
@@ -31,31 +31,38 @@ export interface Actions {
   processNewInvoice: () => Promise<void>;
   completeSeedProcessing: (invoiceId: string) => void;
 
-  approve: (invoiceId: string) => void;
-  bulkApprove: (invoiceIds: string[]) => void;
-  sendDraft: (invoiceId: string) => void;
-  escalate: (invoiceId: string, note: string) => void;
-  hold: (invoiceId: string, reason: string) => void;
-  releaseHold: (invoiceId: string) => void;
-  reject: (invoiceId: string, reason: string) => void;
-  override: (invoiceId: string, alt: OverrideAlt, reason: string) => void;
-  notDuplicate: (invoiceId: string, reason: string) => void;
+  // Command actions return a promise (resolved once the backend answered, in remote mode). In local mode the
+  // change is applied before the call returns, which the store-level tests rely on.
+  approve: (invoiceId: string) => Promise<void>;
+  bulkApprove: (invoiceIds: string[]) => Promise<void>;
+  sendDraft: (invoiceId: string) => Promise<void>;
+  escalate: (invoiceId: string, note: string) => Promise<void>;
+  hold: (invoiceId: string, reason: string) => Promise<void>;
+  releaseHold: (invoiceId: string) => Promise<void>;
+  reject: (invoiceId: string, reason: string) => Promise<void>;
+  override: (invoiceId: string, alt: OverrideAlt, reason: string) => Promise<void>;
+  notDuplicate: (invoiceId: string, reason: string) => Promise<void>;
   updateDraft: (invoiceId: string, patch: Partial<Pick<DraftEmail, 'to' | 'cc' | 'subject' | 'body'>>) => void;
-  regenerateDraft: (invoiceId: string) => void;
+  regenerateDraft: (invoiceId: string) => Promise<void>;
 
-  sendFollowUp: (threadId: string) => void;
+  sendFollowUp: (threadId: string) => Promise<void>;
   simulateReply: (threadId: string) => Promise<void>;
   /** Sophie (Requester view) answers a request herself; same agent processing as Simulate reply. */
   requesterReply: (threadId: string, note: string) => Promise<void>;
 
-  updateSettings: (patch: Partial<Omit<Settings, 'templates'>>, label: string) => void;
-  updateTemplate: (key: TemplateKey, tpl: EmailTemplate) => void;
+  updateSettings: (patch: Partial<Omit<Settings, 'templates'>>, label: string) => Promise<void>;
+  updateTemplate: (key: TemplateKey, tpl: EmailTemplate) => Promise<void>;
 
-  /** Upload page: register an uploaded file (after the backend read it). Returns the new document id. */
+  /** Upload page: store and read a file, and register it as a document to review. Returns the new document id. */
+  uploadDocument: (file: Blob, name: string, type?: DocType) => Promise<string>;
+  /** Local mode (tests): register a file someone already read. Returns the new document id. */
   addUploadedDocument: (res: UploadResult, type?: DocType) => string;
   /** Upload page: confirm a reviewed document; creates the PO / goods receipt / invoice and runs the agent. */
-  confirmDocument: (docId: string, form: DocForm) => ConfirmResult;
-  discardDocument: (docId: string, reason: string) => void;
+  confirmDocument: (docId: string, form: DocForm) => Promise<ConfirmResult>;
+  discardDocument: (docId: string, reason: string) => Promise<void>;
+
+  /** Remote mode: reload what this role may see from the backend (the workspace, or the requester's requests). */
+  refresh: () => Promise<void>;
 }
 
 export interface SyncState {
@@ -65,9 +72,17 @@ export interface SyncState {
   /** Version of the backend database this tab last saw or wrote. */
   serverVersion: number;
   syncStatus: 'idle' | 'saving' | 'error';
+  /** Remote mode, requester view: her requests as GET /my-requests returns them (no prices). */
+  myRequests: RequesterRequest[];
 }
 
 export type Store = AppData & SyncState & Actions;
+
+/** Actions that become backend commands in remote mode; their local versions may return anything. */
+type CommandKey =
+  | 'approve' | 'bulkApprove' | 'sendDraft' | 'escalate' | 'hold' | 'releaseHold' | 'reject' | 'override' | 'notDuplicate'
+  | 'regenerateDraft' | 'sendFollowUp' | 'updateSettings' | 'updateTemplate' | 'uploadDocument' | 'confirmDocument' | 'discardDocument';
+type LocalStore = Omit<Store, CommandKey> & { [K in CommandKey]: (...args: Parameters<Store[K]>) => unknown };
 
 const MIN = 60_000;
 
@@ -377,6 +392,113 @@ export const useStore = create<Store>()(
         if (inv) fn(s, inv, Date.now());
       });
 
+    /* ---- remote mode: commands go to the FastAPI backend, then the tab reloads what it may see ---- */
+
+    const showNotice = (n?: Notice | null) => {
+      if (n) set((s) => pushToast(s, n.tone, n.title, n.message ?? undefined));
+    };
+
+    async function refreshNow() {
+      if (get().role === 'requester') {
+        const [requests, rev] = await Promise.all([v1.myRequests(), v1.revision()]);
+        set((s) => {
+          s.myRequests = requests;
+          s.serverVersion = rev.revision;
+        });
+        return;
+      }
+      const res = await v1.workspace();
+      get().hydrate(res.data, res.revision);
+    }
+
+    /** Draft edits are applied locally at once and sent after a pause in typing (one PATCH per pause). */
+    const pendingDrafts = new Map<string, { timer: ReturnType<typeof setTimeout>; patch: Record<string, string> }>();
+    async function flushDraft(invoiceId: string) {
+      const p = pendingDrafts.get(invoiceId);
+      if (!p) return;
+      clearTimeout(p.timer);
+      pendingDrafts.delete(invoiceId);
+      try {
+        await v1.updateDraft(invoiceId, p.patch);
+      } catch (e) {
+        set((s) => pushToast(s, 'error', 'Draft not saved', (e as Error).message));
+      } finally {
+        syncFlags.pending = pendingDrafts.size + syncFlags.inflight;
+      }
+    }
+    const flushDrafts = () => Promise.all([...pendingDrafts.keys()].map(flushDraft));
+
+    let queue: Promise<unknown> = Promise.resolve();
+    let queued = 0;
+    /**
+     * Run one command against the backend, one at a time and in order: send pending draft edits first, then the
+     * command, reload, and show the backend's notice. A refused command (403 / 409 / 422) shows why and reloads,
+     * since the usual cause is that someone else changed the invoice first.
+     */
+    function remote<T extends Answer | void>(
+      fn: () => Promise<T>,
+      opts: { quiet?: boolean; reload?: boolean; ignore?: number[]; /** skip the reload when more commands are queued */ coalesce?: boolean } = {},
+    ): Promise<T | null> {
+      queued++;
+      const run = async (): Promise<T | null> => {
+        syncFlags.inflight++;
+        syncFlags.pending = pendingDrafts.size + syncFlags.inflight;
+        try {
+          await flushDrafts();
+          const r = await fn();
+          if (opts.reload !== false && !(opts.coalesce && queued > 1)) await refreshNow();
+          if (!opts.quiet) showNotice((r as Answer | undefined)?.notice);
+          return r;
+        } catch (e) {
+          const status = e instanceof ApiError ? e.status : 0;
+          if (!opts.ignore?.includes(status)) {
+            const title = status === 409 ? 'Not possible any more' : status === 403 ? 'Not allowed for this role' : status ? 'Action refused' : 'Backend not reachable';
+            set((s) => pushToast(s, 'error', title, (e as Error).message));
+          }
+          await refreshNow().catch(() => undefined);
+          return null;
+        } finally {
+          queued--;
+          syncFlags.inflight--;
+          syncFlags.pending = pendingDrafts.size + syncFlags.inflight;
+        }
+      };
+      const p = queue.then(run, run);
+      queue = p.catch(() => undefined);
+      return p;
+    }
+
+    /** The processing card for an invoice the backend already decided (the steps are shown for the demo). */
+    async function animateCard(id: string, epoch: number, notice?: Notice | null) {
+      set((s) => {
+        s.processing = { invoiceId: id, step: 0, done: false };
+      });
+      for (let step = 1; step <= 4; step++) {
+        await wait(600);
+        if (get().epoch !== epoch) return;
+        set((s) => {
+          if (s.processing) s.processing.step = step;
+        });
+      }
+      set((s) => {
+        const inv = s.invoices[id];
+        if (!s.processing || !inv?.cls) return;
+        s.processing.done = true;
+        if (inv.status === 'Matched') {
+          s.processing.result = `${inv.approval === 'auto' ? 'Auto-approved' : 'Ready for one-click approval'}: ${inv.cls.diagnosis}`;
+          s.processing.tone = 'success';
+        } else {
+          s.processing.result = `${inv.exceptionType}: ${inv.cls.diagnosis}`;
+          s.processing.tone = 'warning';
+        }
+      });
+      showNotice(notice);
+      setTimeout(() => {
+        const p = get().processing;
+        if (p && p.invoiceId === id && p.done && get().epoch === epoch) get().dismissProcessing();
+      }, 6000);
+    }
+
     async function runReply(threadId: string, delay: number, note: string) {
         const epoch = get().epoch;
         if (get().replyProcessing && get().replyProcessing!.phase !== 'done') return;
@@ -385,6 +507,36 @@ export const useStore = create<Store>()(
         });
         await wait(delay);
         if (get().epoch !== epoch) return;
+        if (isRemote()) {
+          const fromRequester = get().role === 'requester';
+          const r = await remote(() => (fromRequester ? v1.requesterReply(threadId, note) : v1.simulateReply(threadId)), { quiet: true });
+          if (!r) {
+            set((s) => {
+              s.replyProcessing = null;
+            });
+            return;
+          }
+          set((s) => {
+            if (s.replyProcessing) s.replyProcessing.phase = 'processing';
+          });
+          for (let step = 1; step <= 4; step++) {
+            await wait(600);
+            if (get().epoch !== epoch) return;
+            set((s) => {
+              if (s.replyProcessing) s.replyProcessing.step = step;
+            });
+          }
+          set((s) => {
+            if (s.replyProcessing) s.replyProcessing.phase = 'done';
+          });
+          showNotice(r.notice);
+          await wait(2400);
+          if (get().epoch !== epoch) return;
+          set((s) => {
+            if (s.replyProcessing?.threadId === threadId) s.replyProcessing = null;
+          });
+          return;
+        }
         set((s) => {
           const t = s.threads.find((x) => x.id === threadId);
           if (!t) return;
@@ -471,31 +623,27 @@ ${t.counterpartName.split(' ')[0]}`;
       }, 6000);
     }
 
-    return {
+    const L: LocalStore = {
       ...emptyData(),
       loaded: false,
       loadError: null,
       serverVersion: 0,
       syncStatus: 'idle',
+      myRequests: [],
+      refresh: () => refreshNow(),
 
-      hydrate: (data, version, opts = {}) => {
-        syncFlags.applyingRemote = true;
-        try {
-          set((s) => {
-            Object.assign(s, data);
-            s.serverVersion = version;
-            s.loaded = true;
-            s.loadError = null;
-            if (opts.newEpoch) {
-              s.epoch += 1;
-              s.processing = null;
-              s.replyProcessing = null;
-            }
-          });
-        } finally {
-          syncFlags.applyingRemote = false;
-        }
-      },
+      hydrate: (data, version, opts = {}) =>
+        set((s) => {
+          Object.assign(s, data);
+          s.serverVersion = version;
+          s.loaded = true;
+          s.loadError = null;
+          if (opts.newEpoch) {
+            s.epoch += 1;
+            s.processing = null;
+            s.replyProcessing = null;
+          }
+        }),
 
       setRole: (role) =>
         set((s) => {
@@ -506,19 +654,11 @@ ${t.counterpartName.split(' ')[0]}`;
         set((s) => {
           s.speed = speed;
         }),
-      reset: async () => {
-        try {
-          const res = await api.reset();
-          get().hydrate(res.data, res.version, { newEpoch: true });
-          set((s) => {
-            pushToast(s, 'success', 'Demo reset', 'The backend re-seeded the database: all invoices, threads and settings are back to the seed data');
-          });
-        } catch (e) {
-          set((s) => {
-            pushToast(s, 'error', 'Reset failed', `Backend not reachable (${(e as Error).message})`);
-          });
-        }
-      },
+      // Local mode has no backend to re-seed (the tests hydrate a fresh seed themselves).
+      reset: async () =>
+        set((s) => {
+          pushToast(s, 'error', 'Reset failed', 'No backend connected');
+        }),
       toast: (tone, title, message) =>
         set((s) => {
           pushToast(s, tone, title, message);
@@ -898,8 +1038,134 @@ ${t.counterpartName.split(' ')[0]}`;
           logAudit(s, doc.id, actorFor(s), 'Document discarded', reason || 'No reason given', Date.now());
           pushToast(s, 'info', `${doc.id} discarded`, doc.fileName);
         }),
+
+      // Local mode cannot read files (the tests register read results with addUploadedDocument).
+      uploadDocument: async () => {
+        throw new Error('No backend connected: files are read by the backend');
+      },
+    };
+
+    /** Local mode runs the store's own logic (applied before returning); remote mode sends the command. */
+    const both =
+      <A extends unknown[]>(local: (...a: A) => unknown, rem: (...a: A) => Promise<unknown>) =>
+      async (...a: A): Promise<void> => {
+        if (isRemote()) await rem(...a);
+        else local(...a);
+      };
+
+    return {
+      ...L,
+      approve: both(L.approve, (id) => remote(() => v1.approve(id))),
+      bulkApprove: both(L.bulkApprove, (ids) => remote(() => v1.bulkApprove(ids))),
+      sendDraft: both(L.sendDraft, (id) => remote(() => v1.sendDraft(id))),
+      escalate: both(L.escalate, (id, note) => remote(() => v1.escalate(id, note))),
+      hold: both(L.hold, (id, reason) => remote(() => v1.hold(id, reason))),
+      releaseHold: both(L.releaseHold, (id) => remote(() => v1.releaseHold(id))),
+      reject: both(L.reject, (id, reason) => remote(() => v1.reject(id, reason))),
+      override: both(L.override, (id, alt, reason) => remote(() => v1.override(id, alt, reason))),
+      notDuplicate: both(L.notDuplicate, (id, reason) => remote(() => v1.notDuplicate(id, reason))),
+      regenerateDraft: both(L.regenerateDraft, (id) => {
+        pendingDrafts.delete(id);
+        return remote(() => v1.regenerateDraft(id));
+      }),
+      sendFollowUp: both(L.sendFollowUp, (threadId) => remote(() => v1.followUp(threadId))),
+      updateTemplate: both(L.updateTemplate, (key, tpl) => remote(() => v1.updateTemplate(key, tpl))),
+      updateSettings: both(L.updateSettings, (patch, label) => {
+        const st = get().settings;
+        const changed = (Object.keys(patch) as (keyof typeof patch)[]).some((k) => st[k] !== patch[k]);
+        if (!changed) return Promise.resolve();
+        // Show the new value at once (a second click on a stepper builds on it); the re-classification comes back
+        // from the backend with the reload.
+        set((s) => {
+          Object.assign(s.settings, patch);
+        });
+        return remote(() => v1.updateSettings(patch, label), { coalesce: true });
+      }),
+      discardDocument: both(L.discardDocument, (docId, reason) => remote(() => v1.discardDocument(docId, reason))),
+
+      updateDraft: (invoiceId, patch) => {
+        L.updateDraft(invoiceId, patch); // shown at once (the backend writes the same "Draft edited" audit entry)
+        if (!isRemote()) return;
+        const prev = pendingDrafts.get(invoiceId);
+        if (prev) clearTimeout(prev.timer);
+        const merged = { ...(prev?.patch ?? {}), ...(patch as Record<string, string>) };
+        pendingDrafts.set(invoiceId, { patch: merged, timer: setTimeout(() => void flushDraft(invoiceId), 700) });
+        syncFlags.pending = pendingDrafts.size + syncFlags.inflight;
+        syncFlags.localRev++;
+      },
+
+      markThreadRead: (id) => {
+        L.markThreadRead(id);
+        if (isRemote()) void remote(() => v1.markThreadRead(id), { quiet: true, reload: false, ignore: [404] });
+      },
+      markNotificationRead: (id) => {
+        L.markNotificationRead(id);
+        if (isRemote()) void remote(() => v1.markNotificationRead(id) as Promise<void>, { quiet: true, reload: false, ignore: [404] });
+      },
+      markAllNotificationsRead: () => {
+        L.markAllNotificationsRead();
+        if (isRemote()) void remote(() => v1.markAllNotificationsRead() as Promise<void>, { quiet: true, reload: false });
+      },
+
+      setRole: (role) => {
+        L.setRole(role);
+        if (isRemote()) void remote(async () => undefined, { quiet: true });
+      },
+
+      reset: async () => {
+        if (!isRemote()) return L.reset();
+        try {
+          const r = await v1.reset();
+          const res = get().role === 'requester' ? null : await v1.workspace();
+          if (res) get().hydrate(res.data, res.revision, { newEpoch: true });
+          else await refreshNow();
+          showNotice(r.notice);
+        } catch (e) {
+          set((s) => pushToast(s, 'error', 'Reset failed', `Backend not reachable (${(e as Error).message})`));
+        }
+      },
+
+      processNewInvoice: async () => {
+        if (!isRemote()) return L.processNewInvoice();
+        const st = get();
+        if (!st.loaded) return;
+        if (st.processing && !st.processing.done) {
+          get().toast('warning', 'Agent is busy', 'Wait for the current invoice to finish processing');
+          return;
+        }
+        const epoch = st.epoch;
+        const r = await remote(() => v1.newInvoice(), { quiet: true });
+        if (r) await animateCard(r.invoice.invoice.id, epoch, r.notice);
+      },
+
+      completeSeedProcessing: (invoiceId) => {
+        if (!isRemote()) return L.completeSeedProcessing(invoiceId);
+        if (get().invoices[invoiceId]?.status !== 'Processing' || get().role === 'requester') return;
+        void remote(() => v1.completeProcessing(invoiceId), { ignore: [409, 404] }); // another tab may have done it
+      },
+
+      uploadDocument: async (file, name, type) => {
+        if (!isRemote()) return (await L.uploadDocument(file, name, type)) as string;
+        const r = await v1.upload(file, name, type); // errors go to the Upload page, which shows them per file
+        await refreshNow();
+        return r.document.id;
+      },
+
+      confirmDocument: async (docId, form) => {
+        if (!isRemote()) return L.confirmDocument(docId, form) as ConfirmResult;
+        const epoch = get().epoch;
+        const busy = !!get().processing && !get().processing!.done;
+        const r = await remote(() => v1.confirmDocument(docId, form), { quiet: true });
+        if (!r) return { ok: false, error: 'The backend refused the document', rechecked: [], summary: '' };
+        const invoiceId = r.invoice?.invoice.id;
+        if (invoiceId && !busy) void animateCard(invoiceId, epoch, r.notice);
+        else showNotice(r.notice);
+        return { ok: true, invoiceId, rechecked: r.rechecked, summary: r.summary };
+      },
     };
   }),
 );
+
+setRoleSource(() => useStore.getState().role);
 
 export const MIN_MS = MIN;

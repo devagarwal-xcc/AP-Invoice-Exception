@@ -1,5 +1,6 @@
 // Runs backend (Python) commands from the repo root on any OS, using backend/.venv.
-//   node tools/py.mjs install | dev | test | lint
+//   node tools/py.mjs install | dev | serve | test | lint | db:upgrade | db:seed [--reset]
+//   dev: schema up to date + seed if empty, then uvicorn with reload; serve: the same without reload
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -33,12 +34,22 @@ switch (task) {
     console.log('backend dependencies installed');
     break;
   case 'dev':
+  case 'serve':
     needVenv();
-    run(VENV_PY, ['-m', 'uvicorn', 'app.main:app', '--reload', '--port', process.env.PORT ?? '8000', ...rest]);
+    run(VENV_PY, ['-m', 'app.db.seed']);
+    run(VENV_PY, ['-m', 'uvicorn', 'app.main:app', ...(task === 'dev' ? ['--reload'] : []), '--port', process.env.PORT ?? '8000', ...rest]);
     break;
   case 'test':
     needVenv();
     run(VENV_PY, ['-m', 'pytest', ...rest]);
+    break;
+  case 'db:upgrade':
+    needVenv();
+    run(VENV_PY, ['-m', 'alembic', 'upgrade', 'head', ...rest]);
+    break;
+  case 'db:seed':
+    needVenv();
+    run(VENV_PY, ['-m', 'app.db.seed', ...rest]);
     break;
   case 'lint':
     needVenv();
@@ -46,6 +57,6 @@ switch (task) {
     run(VENV_PY, ['-m', 'ruff', 'format', '--check', '.']);
     break;
   default:
-    console.error('usage: node tools/py.mjs install | dev | test | lint');
+    console.error('usage: node tools/py.mjs install | dev | serve | test | lint | db:upgrade | db:seed [--reset]');
     process.exit(1);
 }

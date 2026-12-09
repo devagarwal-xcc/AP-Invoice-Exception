@@ -6,7 +6,8 @@ import { StepList } from '../components/Overlays';
 import { EmailCard, REPLY_STEPS } from './Communications';
 import { USERS } from '../data/people';
 import { fmtDate, fmtNum, fmtRelative } from '../agent/format';
-import type { Thread } from '../types';
+import { isRemote } from '../store/api';
+import type { RequesterRequest } from '../types';
 
 const ME = USERS.requester.name;
 
@@ -16,35 +17,60 @@ function defaultReply(kind: 'grn' | 'po') {
     : 'The PO has now been raised and approved. The work was completed and I have signed it off as received.';
 }
 
-export function RequesterInbox() {
+const lastTs = (r: RequesterRequest) => r.thread.messages[r.thread.messages.length - 1].ts;
+
+/**
+ * The requester's requests. Remote mode: as the backend gives them (GET /my-requests, never prices). Local mode
+ * (tests): built the same way from the store.
+ */
+function useMyRequests(): RequesterRequest[] {
+  const fromServer = useStore((s) => s.myRequests);
   const threads = useStore((s) => s.threads);
   const invoices = useStore((s) => s.invoices);
   const vendors = useStore((s) => s.vendors);
+  return useMemo(() => {
+    const list: RequesterRequest[] = isRemote()
+      ? [...fromServer]
+      : threads
+          .filter((t) => t.counterpartType === 'requester' && t.counterpartName === ME && invoices[t.invoiceId])
+          .map((t) => {
+            const inv = invoices[t.invoiceId];
+            return {
+              thread: t,
+              invoiceId: inv.id,
+              vendorName: vendors[inv.vendorId].name,
+              vendorRef: inv.vendorRef,
+              invoiceDate: inv.invoiceDate,
+              poNo: inv.poNo,
+              kind: inv.exceptionType === 'Missing PO' ? 'po' : 'grn',
+              status: inv.awaitingReply ? 'Action needed' : 'Answered',
+              needsAnswer: inv.awaitingReply && t.status !== 'Closed',
+              items: inv.lines.map((l) => ({ description: l.description, qty: l.qty })),
+            };
+          });
+    return list.sort((a, b) => lastTs(b) - lastTs(a));
+  }, [fromServer, threads, invoices, vendors]);
+}
+
+export function RequesterInbox() {
+  const mine = useMyRequests();
   const rp = useStore((s) => s.replyProcessing);
   const requesterReply = useStore((s) => s.requesterReply);
   const setRole = useStore((s) => s.setRole);
   const now = useNow(30_000);
 
-  const mine = useMemo(
-    () => threads.filter((t) => t.counterpartType === 'requester' && t.counterpartName === ME).sort((a, b) => b.messages[b.messages.length - 1].ts - a.messages[a.messages.length - 1].ts),
-    [threads],
-  );
-  const [selectedId, setSelectedId] = useState<string | undefined>(mine[0]?.id);
-  const selected: Thread | undefined = mine.find((t) => t.id === selectedId) ?? mine[0];
-  const inv = selected ? invoices[selected.invoiceId] : undefined;
-  const vendor = inv ? vendors[inv.vendorId] : undefined;
-  const kind: 'grn' | 'po' = inv?.exceptionType === 'Missing PO' ? 'po' : 'grn';
-  const needsAnswer = !!inv && inv.awaitingReply && selected?.status !== 'Closed';
+  const [selectedId, setSelectedId] = useState<string | undefined>(mine[0]?.thread.id);
+  const req: RequesterRequest | undefined = mine.find((r) => r.thread.id === selectedId) ?? mine[0];
+  const selected = req?.thread;
+  const kind: 'grn' | 'po' = req?.kind ?? 'grn';
+  const needsAnswer = !!req?.needsAnswer;
   const [reply, setReply] = useState(defaultReply(kind));
   useEffect(() => setReply(defaultReply(kind)), [selected?.id, kind]);
 
   const processingHere = rp && selected && rp.threadId === selected.id;
   const busy = !!rp && rp.phase !== 'done';
-  const statusOf = (t: Thread): { tone: Tone; label: string } => {
-    const i = invoices[t.invoiceId];
-    if (i.awaitingReply) return { tone: 'amber', label: 'Action needed' };
-    return { tone: 'green', label: 'Answered' };
-  };
+  const statusOf = (r: RequesterRequest): { tone: Tone; label: string } =>
+    r.status === 'Action needed' ? { tone: 'amber', label: 'Action needed' } : { tone: 'green', label: 'Answered' };
 
   return (
     <div className="pb-10">
@@ -79,9 +105,9 @@ export function RequesterInbox() {
               <div className="border-b border-line px-4 py-3">
                 <MonoLabel>Requests · {mine.length}</MonoLabel>
               </div>
-              {mine.map((t) => {
-                const st = statusOf(t);
-                const i = invoices[t.invoiceId];
+              {mine.map((r) => {
+                const t = r.thread;
+                const st = statusOf(r);
                 const active = selected?.id === t.id;
                 return (
                   <button
@@ -92,7 +118,7 @@ export function RequesterInbox() {
                   >
                     {active && <span className="absolute left-0 top-0 h-full w-[3px] bg-primary" />}
                     <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-[13.5px] font-semibold text-ink">{vendors[i.vendorId].name}</span>
+                      <span className="truncate text-[13.5px] font-semibold text-ink">{r.vendorName}</span>
                       <span className="shrink-0 font-mono text-[10.5px] text-label">{fmtRelative(t.messages[t.messages.length - 1].ts, now)}</span>
                     </div>
                     <div className="mt-0.5 truncate text-[12.5px] text-body">{t.subject}</div>
@@ -104,13 +130,13 @@ export function RequesterInbox() {
               })}
             </section>
 
-            {selected && inv && vendor && (
+            {selected && req && (
               <div className="space-y-4">
                 <Card
-                  label={`Order details · ${inv.poNo ?? 'no PO yet'}`}
+                  label={`Order details · ${req.poNo ?? 'no PO yet'}`}
                   title={
                     <span className="flex items-center gap-2">
-                      <PackageCheck size={16} className="text-primary" /> {vendor.name}
+                      <PackageCheck size={16} className="text-primary" /> {req.vendorName}
                     </span>
                   }
                   action={<Badge tone={needsAnswer ? 'amber' : 'green'}>{needsAnswer ? 'Your confirmation is needed' : 'Answered · thank you'}</Badge>}
@@ -124,8 +150,8 @@ export function RequesterInbox() {
                         </tr>
                       </thead>
                       <tbody>
-                        {inv.lines.map((l) => (
-                          <tr key={l.id}>
+                        {req.items.map((l, k) => (
+                          <tr key={k}>
                             <td className="td">{l.description}</td>
                             <td className="td text-right font-mono">{fmtNum(l.qty)}</td>
                           </tr>
@@ -134,7 +160,7 @@ export function RequesterInbox() {
                     </table>
                   </div>
                   <p className="mt-2 text-[12px] text-muted">
-                    Supplier invoice {inv.vendorRef} dated {fmtDate(inv.invoiceDate)}. Line prices are hidden in the requester view.
+                    Supplier invoice {req.vendorRef} dated {fmtDate(req.invoiceDate)}. Line prices are hidden in the requester view.
                   </p>
                 </Card>
 
