@@ -10,9 +10,10 @@
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.node.json",
     "smoke": "tsx scripts/smoke.ts",
     "smoke:render": "tsx scripts/render.tsx",
-    "e2e": "node scripts/e2e.mjs .",
-    "test:requirements": "node scripts/requirements.mjs",
-    "seed:export": "tsx scripts/export-seed.ts"
+    "e2e:legacy": "node scripts/e2e.mjs .",
+    "test:requirements:legacy": "node scripts/requirements.mjs",
+    "seed:export": "tsx scripts/export-seed.ts",
+    "e2e:smoke": "node scripts/e2e-smoke.mjs"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.108.7",

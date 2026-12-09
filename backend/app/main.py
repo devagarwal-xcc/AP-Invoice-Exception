@@ -7,8 +7,9 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from . import errors, models  # noqa: F401  (models import registers tables)
 from .config import settings
+from .hardening import HardeningMiddleware, validate_production
 from .db import Base, SessionLocal, engine
-from .routers import assistant, auth, commands, documents, mail, resources, workspace
+from .routers import admin, assistant, auth, commands, documents, events, insights, mail, resources, workspace
 from .seeding import ensure_seeded
 
 
@@ -29,6 +30,9 @@ async def _poll_mail() -> None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    problems = validate_production()
+    if problems:
+        raise RuntimeError("Refusing to start in production: " + "; ".join(problems))
     if ":memory:" in settings.database_url:
         Base.metadata.create_all(engine)  # tests: throwaway in-memory database
     else:
@@ -47,12 +51,13 @@ async def lifespan(_: FastAPI):
         poller.cancel()
 
 
-app = FastAPI(title="AP Invoice Exception API", version="0.1.0", lifespan=lifespan, docs_url="/api/docs", openapi_url="/api/openapi.json", redoc_url=None)
+app = FastAPI(title="AP Invoice Exception API", version="0.1.0", lifespan=lifespan, docs_url=None if settings.app_env == "production" else "/api/docs", openapi_url=None if settings.app_env == "production" else "/api/openapi.json", redoc_url=None)
 errors.install(app)
+app.add_middleware(HardeningMiddleware)
 app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_methods=["*"], allow_headers=["*"])
 
 v1 = APIRouter(prefix="/api/v1")
-for r in (auth.router, workspace.router, resources.router, resources.threads_router, documents.router, assistant.router, commands.router, mail.router):
+for r in (auth.router, workspace.router, resources.router, resources.threads_router, documents.router, assistant.router, commands.router, mail.router, admin.router, insights.router, events.router):
     v1.include_router(r)
 app.include_router(v1)
 

@@ -39,5 +39,6 @@ def seed_demo_users(db: Session) -> None:
 def ensure_seeded(db: Session) -> None:
     if db.get(Workspace, 1) is None:
         seed_workspace(db)
-    if db.query(User).count() == 0:
+    demo = settings.seed_demo_users if settings.seed_demo_users is not None else settings.app_env != "production"
+    if demo and db.query(User).count() == 0:  # never seed known passwords in production
         seed_demo_users(db)

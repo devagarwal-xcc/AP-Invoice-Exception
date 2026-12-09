@@ -5,7 +5,7 @@ import math
 import re
 from typing import Any
 
-from .fmt import DAY, fmt_date, fmt_money, fmt_num, fmt_pct, fmt_unit, round2, to_usd
+from .fmt import DAY, HOUR, fmt_date, fmt_money, fmt_num, fmt_pct, fmt_unit, round2, to_usd
 
 EPS = 1e-9
 Dict = dict[str, Any]
@@ -317,16 +317,59 @@ def primary_action(inv: Dict, role: str) -> Dict:
     if inv.get("awaitingReply"):
         return {"kind": "none", "label": "Awaiting reply", "disabled": True, "tooltip": "Waiting for a reply. See Communications"}
     if inv.get("manualReview"):
-        return {"kind": "manual", "label": "Manual review", "disabled": False}
+        return {"kind": "manual", "label": "Manual review", "disabled": False, "tooltip": "Agent recommendation rejected; resolve manually"}
     if inv["status"] == "On hold" and inv.get("heldBy") != "Agent":
         return {"kind": "none", "label": "On hold", "disabled": True, "tooltip": inv.get("holdReason")}
     if cls["actionKind"] == "confirm_duplicate":
         return {"kind": "confirm_duplicate", "label": "Approve", "disabled": False}
     if inv.get("escalated") or cls["requiresManager"]:
         if role == "manager":
-            return {"kind": "manager_approve", "label": "Approve", "disabled": False}
+            return {"kind": "manager_approve", "label": "Approve", "disabled": False, "tooltip": "Approve for payment release as AP Manager"}
         return {"kind": "none", "label": "Requires manager approval", "disabled": True,
                 "tooltip": "Over the manager threshold: only the AP Manager can approve. You can escalate." if cls["requiresManager"] else "Escalated to the AP Manager"}
     if cls["actionKind"] == "escalate" and role == "manager":
         return {"kind": "manager_approve", "label": "Approve", "disabled": False}
     return {"kind": cls["actionKind"], "label": "Approve", "disabled": False}
+
+
+# ---- Priority, SLA, savings (port of the helpers in engine.ts) ----
+
+def age_hours(inv: Dict, now: float) -> float:
+    return max(0.1, (now - inv["receivedAt"]) / HOUR)
+
+
+def amount_usd(inv: Dict) -> float:
+    return to_usd(inv["total"], inv["currency"])
+
+
+def priority(inv: Dict, now: float) -> float:
+    return amount_usd(inv) * age_hours(inv, now)
+
+
+def sla_level(inv: Dict, now: float) -> str:
+    h = age_hours(inv, now)
+    return "red" if h > 120 else ("amber" if h > 48 else "normal")
+
+
+def parse_discount(terms: str) -> Dict | None:
+    m = re.match(r"^(\d+(?:\.\d+)?)/(\d+)", terms)
+    return {"pct": float(m[1]), "days": int(m[2])} if m else None
+
+
+def discount_captured_usd(inv: Dict) -> float:
+    """Early-payment discount captured (USD) if the invoice was approved inside the discount window."""
+    d = parse_discount(inv["terms"])
+    if not d:
+        return 0
+    approved_at = inv.get("approvedAt")
+    if not approved_at and inv["status"] == "Resolved" and inv.get("resolution") != "Marked as resolved manually":
+        approved_at = inv.get("resolvedAt")
+    if not approved_at or inv["status"] == "Rejected":
+        return 0
+    if approved_at - inv["invoiceDate"] > d["days"] * DAY:
+        return 0
+    return to_usd(inv["total"], inv["currency"]) * (d["pct"] / 100)
+
+
+def credit_usd(inv: Dict) -> float:
+    return to_usd(inv["creditNote"]["amount"], inv["currency"]) if inv.get("creditNote") else 0

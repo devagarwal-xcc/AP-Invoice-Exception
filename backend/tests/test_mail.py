@@ -135,6 +135,8 @@ def test_inbound_matching_falls_back_to_sender_and_subject(client, clerk, hook):
     assert client.post("/api/v1/mail/inbound", json=inbound(messageId="<in-4>", fromEmail=provider().sender), headers=hook).json()["outcome"] == "ignored"
 
 
-def test_gmail_provider_refuses_to_start_without_credentials():
+def test_gmail_provider_refuses_to_start_without_credentials(monkeypatch):
+    for k in ("gmail_client_id", "gmail_client_secret", "gmail_refresh_token", "gmail_sender"):
+        monkeypatch.setattr(settings, k, "")  # independent of whatever is in backend/.env
     with pytest.raises(MailError, match="GMAIL_CLIENT_ID"):
         GmailProvider()

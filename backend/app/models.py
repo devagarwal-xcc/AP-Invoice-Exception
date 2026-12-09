@@ -101,3 +101,20 @@ class InboundMail(Base):
     received_at: Mapped[str] = mapped_column(String, default=now_iso)
     thread_id: Mapped[str | None] = mapped_column(String, nullable=True)
     outcome: Mapped[str] = mapped_column(String)  # attached | unmatched | ignored
+
+
+class LlmCall(Base):
+    """One row per model call: what it was for, which model, tokens, latency, outcome (cost tracking and audit)."""
+
+    __tablename__ = "llm_calls"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    ts: Mapped[str] = mapped_column(String, default=now_iso, index=True)
+    task: Mapped[str] = mapped_column(String, index=True)  # extract_fields | summarize_reply
+    entity: Mapped[str] = mapped_column(String, default="")  # DOC-0001, thread id...
+    model: Mapped[str] = mapped_column(String, default="")
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    latency_ms: Mapped[int] = mapped_column(Integer, default=0)
+    status: Mapped[str] = mapped_column(String)  # ok | error | rejected
+    detail: Mapped[str] = mapped_column(String, default="")

@@ -254,4 +254,25 @@ for (const [name, runs] of [['demo_first_template', 1], ['demo_every_template', 
 }
 console.log('wrote', write('tests/golden/demo_golden.json', { now, scenarios: demoGolden }));
 
+// ---- Dashboard / queue / report numbers from the selectors, for the seed and for a busy state ----
+const sel = await import('../src/store/selectors');
+const metricsOf = (st: Parameters<typeof sel.computeKpis>[0]) => ({
+  kpis: sel.computeKpis(st, now),
+  queue: Object.fromEntries((['clerk', 'manager'] as const).map((r) => [r, sel.queueItems(st, r, now).map((q) => ({ rank: q.rank, id: q.inv.id, priority: q.priority, action: q.action }))])),
+  attention: Object.fromEntries((['clerk', 'manager'] as const).map((r) => [r, sel.needsAttention(st, r, now)])),
+  byType: sel.exceptionsByType(st), perDay: sel.resolvedPerDay(st, now), acceptance: sel.acceptance(st), weekly: sel.weeklyReports(st, now), unread: sel.unreadThreads(st),
+});
+const seq = { A, D, E };
+{
+  useStore.getState().hydrate(structuredClone(pickPersisted(state)), 1);
+  useStore.setState({ role: 'clerk', toasts: [], speed: 1000 as never });
+  const st0 = useStore.getState();
+  if (A) st0.approve(A);
+  if (D) st0.approve(D);
+  if (A) await st0.simulateReply(useStore.getState().threads.find((t) => t.invoiceId === A && t.status !== 'Closed')!.id);
+  useStore.setState({ role: 'manager' });
+  if (E) useStore.getState().approve(E);
+}
+console.log('wrote', write('tests/golden/metrics_golden.json', { now, sequence: seq, seed: metricsOf(state), busy: metricsOf(useStore.getState()) }));
+
 console.log('wrote', write('tests/golden/engine_golden.json', { now, classify: classifyGolden, scenarios, assistant }));

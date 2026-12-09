@@ -18,7 +18,9 @@ from .. import audit
 from ..config import settings
 from ..deps import DB, STAFF, CurrentUser, require_roles
 from ..errors import ApiError
-from ..extraction import read_document
+from ..db import SessionLocal
+from ..extraction import _to_iso, read_document
+from ..llm_tasks import suggest_fields
 from ..domain.actions import make_ctx
 from ..domain.documents import register_upload
 from ..models import Document, User, now_iso
@@ -68,7 +70,11 @@ async def upload_document(
         extraction, page_count = dup.extraction, dup.page_count
     else:
         vendors = [v["name"] for v in get_ws(db).data["vendors"].values()]
-        extraction = await run_in_threadpool(read_document, data, ext, vendors, hint, get_ocr_engine())
+        def gap(text: str, dtype: str | None) -> dict:
+            with SessionLocal() as llm_db:  # its own session: this runs in a worker thread
+                return suggest_fields(llm_db, text, dtype, f"upload:{name}", _to_iso)
+
+        extraction = await run_in_threadpool(read_document, data, ext, vendors, hint, get_ocr_engine(), gap)
         page_count = len(extraction.get("pages", [])) or (1 if ext != "pdf" else 0)
 
     doc = Document(name=name, mime=MIME[ext], size=len(data), sha256=sha, uploaded_by=user.name, page_count=page_count, extraction=extraction)
@@ -101,7 +107,8 @@ def download_document(doc_id: str, db: DB, _u: CurrentUser, _staff=STAFF):
     if not doc or data is None:
         raise ApiError(404, "File not found")
     safe = doc.name.replace('"', "")
-    return Response(data, media_type=doc.mime, headers={"Content-Disposition": f'inline; filename="{safe}"'})
+    # sandbox: a malicious PDF/image opened in the browser cannot run scripts against this origin
+    return Response(data, media_type=doc.mime, headers={"Content-Disposition": f'inline; filename="{safe}"', "Content-Security-Policy": "sandbox", "X-Content-Type-Options": "nosniff"})
 
 
 @router.get("/samples")

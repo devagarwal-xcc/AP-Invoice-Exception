@@ -5,9 +5,9 @@ RESTful JSON API for the AP Invoice Exception app. Python, FastAPI, SQLAlchemy 2
 ## Run
 
 ```bash
-docker compose up -d                  # from the repo root: PostgreSQL :5432 + MinIO :9000 (optional, see .env)
+docker compose up -d                  # from the repo root: PostgreSQL :5432 + MinIO :9000 (console :9001). Optional: SQLite and local disk work without Docker
 cd backend
-py -m venv .venv
+py -3.12 -m venv .venv              # Python 3.12 (3.9-3.13): newer versions cannot install the OCR library
 .venv/Scripts/activate                # macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
 copy .env.example .env                # then fill in keys (see below); macOS/Linux: cp
@@ -17,7 +17,7 @@ uvicorn app.main:app --reload --port 4000
 - API: http://localhost:4000/api/v1 · interactive docs: http://localhost:4000/api/docs
 - Startup applies Alembic migrations (`python -m app.migrate` does it by hand) and, on an empty database, loads the demo workspace plus three demo accounts (`daniel.weber@northwind-mfg.com` / `Manager@123`, `priya.sharma@northwind-mfg.com` / `Clerk@123`, `sophie.martin@northwind-mfg.com` / `Buyer@123`).
 - New migration after changing `app/models.py`: `alembic revision --autogenerate -m "what changed"` (a test fails if models and migrations drift).
-- Tests: `pytest` (in-memory SQLite, fake OCR/LLM/mail).
+- Tests: `pytest` (in-memory SQLite, fake OCR/LLM/mail). To run the whole suite on PostgreSQL (the schema is rebuilt from the Alembic migrations for every test): `docker compose exec -T postgres psql -U ap -d ap_exception -c "CREATE DATABASE ap_test;"` once, then `TEST_DATABASE_URL=postgresql+psycopg://ap:ap@localhost:5432/ap_test pytest`.
 
 ## Configuration (`backend/.env`, git-ignored; template in `.env.example`)
 
@@ -33,6 +33,12 @@ uvicorn app.main:app --reload --port 4000
 
 Never put keys in the frontend or in git.
 
+## Production
+
+Set `APP_ENV=production`. The server then **refuses to start** unless `MANAGER_SIGNUP_CODE` is a non-default secret of 12+ characters, `CORS_ORIGINS` lists real origins (no `*`), `MAIL_WEBHOOK_SECRET` (if set) is 16+ characters, and `MAIL_PROVIDER` is not `fake`. In production the demo accounts are not created (`SEED_DEMO_USERS` overrides) and `/api/docs` is off. Use `pip install -r requirements.lock` for the exact tested versions.
+
+Every response carries `X-Request-ID` (a caller's id is kept if well-formed; it is also in 413/500 error bodies), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and `Cache-Control: no-store` for API data. JSON bodies are capped at 1 MB (uploads 20 MB), chunked bodies included. An unexpected error is a JSON 500 with the request id and no internals. Downloaded originals are served with `Content-Security-Policy: sandbox`. Sign-in costs the same for unknown and known emails, 5 failures lock a client+email for 15 minutes (the lockout is audited), and sign-ups are limited per address.
+
 ## API (all under `/api/v1`, JSON, `Authorization: Bearer <token>` except where noted)
 
 Errors always look like `{"error": "message", "code"?: "..."}`.
@@ -42,6 +48,11 @@ Errors always look like `{"error": "message", "code"?: "..."}`.
 | `/users` | `POST` (public), `GET` (manager) | `POST` = sign up. Clerks start `pending`; managers need the sign-up code |
 | `/users/me` | `GET` | Signed-in user |
 | `/users/{id}` | `PATCH` (manager) | `{"status": "active" \| "rejected"}` approves, declines, revokes (ends sessions) or re-approves a clerk |
+| `/dashboard/metrics` | `GET` (clerk/manager) | KPIs, exceptions by type, resolved per day, what needs attention (for the caller's real role), agent acceptance. Optional `asOf` (ms) for reproducible results |
+| `/exceptions` | `GET` (clerk/manager) | The exception queue, ranked by priority, with the caller's main action per invoice |
+| `/reports/weekly` | `GET` (clerk/manager) | Savings, resolution time, top suppliers by exceptions, acceptance, KPIs |
+| `/events` | `GET` (any signed-in role) | Server-Sent Events: `{"version": N}` whenever the workspace changes; the client then re-reads `/workspace`. Carries no business data |
+| `/llm/usage` | `GET` (manager) | Model calls by task and outcome (tokens, latency) and the most recent calls |
 | `/audit-log?action=` | `GET` (manager) | Append-only: sign-ups, approvals/declines/revocations, document uploads |
 | `/sessions` | `POST` (public) | Sign in, returns `{user, token}` (201). 5 failures lock that email+client for 15 min (429 + `Retry-After`) |
 | `/sessions/current` | `DELETE` | Sign out (204) |
@@ -69,7 +80,7 @@ Errors always look like `{"error": "message", "code"?: "..."}`.
 | `/invoices/{id}/draft-resets` | `POST` (clerk/manager) | Restore the agent's draft |
 | `/catalog` | `GET` | |
 | `/assistant/query?q=` | `GET` (clerk/manager) | Invoice assistant: status, diagnosis, next step and latest buyer/supplier updates for an invoice or PO number. Read-only, deterministic, from stored data |
-| `/documents?name=&hint=` | `POST` (clerk/manager) | Raw file bytes (PDF/PNG/JPG, 20 MB; extension and file signature must agree). Stores the file, reads it with PyMuPDF then OCR, registers it in the workspace review list (audited), returns fields, per-field confidence, method per page/field, plus the new workspace |
+| `/documents?name=&hint=` | `POST` (clerk/manager) | Raw file bytes (PDF/PNG/JPG, 20 MB; extension and file signature must agree). Stores the file, reads it with PyMuPDF then OCR, registers it in the workspace review list (audited), returns fields, per-field confidence, method per page/field (`text_layer` / `ocr_rapidocr` / `llm`), plus the new workspace. Fields the rules could not read may be suggested by the model, only if the value appears in the document text, always flagged "check" |
 | `/documents/{id}/confirmations` | `POST` (clerk/manager) | Confirm a reviewed document (the form is re-validated server-side): creates the PO / GRN / invoice, links by PO number, merges partial receipts, re-checks waiting invoices and runs the agent on a new invoice. 422 with the reasons, 409 if not awaiting review |
 | `/documents/{id}/discards` | `POST` (clerk/manager) | Discard with a reason |
 | `/documents/{id}/file` | `GET` | Original file |
@@ -89,12 +100,14 @@ app/
   deps.py        auth dependencies (CurrentUser, require_roles, STAFF)
   errors.py      {"error", "code"} error bodies
   security.py ratelimit.py audit.py   password hashing + tokens, sign-in lockout, audit log helper
-  extraction.py  PyMuPDF text layer -> OCR fallback -> label-based field parsing
+  extraction.py  PyMuPDF text layer -> OCR fallback -> label-based field parsing -> (optional) grounded LLM gap-fill
+  llm.py llm_tasks.py  LLM adapter (fake / Anthropic) and its tasks: field suggestions (grounded, validated), reply summaries; every call logged
   ocr.py         OCR adapter (RapidOCR; fake in tests; none = manual entry)
   storage.py     file storage adapter (local disk / S3 / MinIO)
   seeding.py     demo users + workspace seed
   domain/        engine.py (3-way match, duplicates, classification, drafts), agent.py (apply the agent's decision, audit, feed), actions.py (human decisions), assistant.py, fmt.py (JS-compatible formatting)
-  routers/       auth.py, workspace.py, resources.py, documents.py, assistant.py, commands.py, mail.py
+  routers/       auth.py, workspace.py, resources.py, documents.py, assistant.py, commands.py, mail.py, insights.py, events.py, admin.py
+  domain/metrics.py  dashboard / queue / report numbers (port of the browser selectors)
   mail.py        mail adapter: FakeMailProvider (tests/demo) and GmailProvider (send + poll)
   outbox.py      queued -> sent / failed delivery, retry; inbound.py: attach a real reply to its thread, deduplicated
   seed/          workspace.seed.json (generated, see below)
@@ -103,7 +116,7 @@ tests/           pytest (in-memory SQLite)
 
 ## Rules engine and parity tests
 
-`app/domain` is a Python port of the browser's agent rules. `tests/test_engine_parity.py` requires it to reproduce the TypeScript results exactly: all 50 seeded classifications, five rule-change scenarios (audit text and feed entries included), 25 assistant answers and 25 human-decision, 14 document, 9 reply/follow-up and 2 demo-flow scenarios, all run through the real store with a fixed clock (`test_actions_parity.py`, `test_documents_parity.py`), from golden data written by `npm run seed:export` in `frontend/` (regenerate seed and golden together, always).
+`app/domain` is a Python port of the browser's agent rules. `tests/test_engine_parity.py` requires it to reproduce the TypeScript results exactly: all 50 seeded classifications, five rule-change scenarios (audit text and feed entries included), 25 assistant answers and 25 human-decision, 14 document, 9 reply/follow-up, 2 demo-flow scenarios and the dashboard/queue/report numbers (seed and a busy state), all run through the real store with a fixed clock (`test_actions_parity.py`, `test_documents_parity.py`), from golden data written by `npm run seed:export` in `frontend/` (regenerate seed and golden together, always).
 
 ## Seed data
 
@@ -111,8 +124,11 @@ tests/           pytest (in-memory SQLite)
 
 ## Known gaps
 
-- The workspace is still one versioned JSON document that the web app saves whole (and the agent rules still run in the browser). Real tables, per-record writes and a server-side matching engine are the next phases (see CLAUDE.md). Until then a requester can read the whole workspace through `/workspace`.
-- The agent rules still exist twice (TypeScript in the browser's local store, Python here) on purpose: the TypeScript copy is the parity oracle for the tests and runs the offline smoke tests. The browser never writes state itself in normal use.
-- `GmailProvider` is written against the Gmail API but has not been run (no credentials yet); everything else in the mail layer is tested against the fake provider. There is no automatic follow-up timer yet: follow-ups are sent by a person (the doc requires human approval before sending).
-- RapidOCR needs a Python version ONNX Runtime supports (3.9-3.13). On 3.14+ it cannot install: scans fall back to manual entry. Extraction runs inside the request (a job queue is planned).
-- LLM and Gmail adapters are not built yet; `.env` already has their slots.
+- The shared state is one versioned JSON document (`workspace` table). The API never writes it directly: every change is a command (row-locked, role-checked, audited, versioned). Moving to a table per record (design doc section 7) is a storage change still to do; the whole-document lock goes away with it.
+- The agent rules exist twice on purpose: TypeScript in the browser's local store (the parity oracle for the tests and the offline smoke tests) and Python here (what production runs).
+- `GmailProvider` is written against the Gmail API but has not been run (no credentials yet); everything else in the mail layer is tested against the fake provider. There is no automatic follow-up timer: follow-ups are sent by a person (the doc requires human approval before sending).
+- `AnthropicLlm` is tested against a stub SDK client only (no key yet). Draft rewriting and assistant rephrasing by the model are not built (the doc leaves them optional).
+- OCR runs on Python 3.12 (RapidOCR needs 3.9-3.13; on 3.14+ it cannot install and scans fall back to manual entry, which is also what happens whenever the engine is unavailable). It is tested on degraded synthetic scans (rotated, blurred, noisy; image and scanned PDF), not yet on a corpus of real supplier documents: accuracy on those is unmeasured. OCR can misread a letter (a near-match supplier name is recovered, `fuzzy_supplier`) or fuse table columns, so every OCR field is flagged "check" and the review screen warns when line totals do not add up. Extraction runs inside the request (a job queue is planned).
+- File storage on MinIO is verified for real (`STORAGE_BACKEND=s3`; `S3_TEST_ENDPOINT=http://localhost:9000 pytest tests/test_s3_real.py` runs the adapter against it, and an uploaded document lands in the `ap-documents` bucket). The compose MinIO is **development only**: MinIO stopped publishing public images, so it uses `bitnamilegacy/minio` (a frozen, pinned archive with no security updates). In production use AWS S3, Cloudflare R2 or another managed S3 service and set `S3_ENDPOINT_URL` only for non-AWS ones.
+- PostgreSQL 16 is verified: the full suite passes on it, the app runs on it, the end-to-end smoke test passes, and 12 simultaneous commands applied without a lost update (the row lock works).
+- No email verification, MFA or password reset (out of scope in the doc). TLS is the deployment's job. Rate limits are in memory per process (use Redis/Postgres for several workers). No idempotency keys on commands (the domain rules and the outbox already prevent double sends), and no malware scanning or sandboxing of the extraction worker.

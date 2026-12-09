@@ -1,4 +1,8 @@
-# Local infrastructure: PostgreSQL + MinIO (S3-compatible). Start with: docker compose up -d
+# Local infrastructure: PostgreSQL + MinIO (S3-compatible file storage). Start with: docker compose up -d
+#
+# MinIO no longer publishes public images (minio/minio and quay.io/minio/minio refuse pulls, and the official download
+# returns 410 Gone). This uses Bitnami's frozen archive of a real MinIO server, pinned to a version. It receives no
+# security updates, so it is for DEVELOPMENT ONLY. In production use AWS S3, Cloudflare R2 or another managed S3 service.
 services:
   postgres:
     image: postgres:16
@@ -14,13 +18,13 @@ services:
       timeout: 3s
       retries: 10
   minio:
-    image: minio/minio
-    command: server /data --console-address ":9001"
+    image: bitnamilegacy/minio:2025.7.23
     environment:
       MINIO_ROOT_USER: minioadmin
       MINIO_ROOT_PASSWORD: minioadmin
-    ports: ["9000:9000", "9001:9001"]
-    volumes: [miniodata:/data]
+      MINIO_DEFAULT_BUCKETS: ap-documents   # created on start; the bucket is private
+    ports: ["9000:9000", "9001:9001"]       # 9000 = S3 API, 9001 = web console
+    volumes: [miniodata:/bitnami/minio/data]
 volumes:
   pgdata:
   miniodata:

@@ -37,5 +37,5 @@ Thumbs.db
 
 # Backend runtime data (SQLite db, uploaded files) and virtualenv
 backend/data/
-backend/.venv/
+backend/.venv*/
 .pytest_cache/

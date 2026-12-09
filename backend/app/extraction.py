@@ -8,7 +8,7 @@ Cascade (design doc 5.2.1):
      threshold so the reviewer always checks them.
 """
 import re
-from typing import Any
+from typing import Any, Callable
 
 import pymupdf  # PyMuPDF
 
@@ -50,6 +50,11 @@ def detect_type(text: str) -> str | None:
     return best if score[best] > 0 else None
 
 
+class TooManyPages(Exception):
+    def __init__(self, n: int):
+        self.n = n
+
+
 def manual_only(why: str, pages: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     out: dict[str, Any] = {"ok": False, "confidence": 0, "message": why, "fields": {}, "fieldConfidence": {}}
     if pages:
@@ -57,7 +62,22 @@ def manual_only(why: str, pages: list[dict[str, Any]] | None = None) -> dict[str
     return out
 
 
-def parse_fields(text: str, vendor_names: list[str], hint: str | None = None) -> dict[str, Any]:
+def fuzzy_supplier(text: str, vendor_names: list[str]) -> str | None:
+    """OCR often drops or swaps a letter ("Brightine"). Accept a known supplier whose name is nearly the same as a
+    line of the text, but only when exactly one supplier is that close: never guess between two."""
+    import difflib
+
+    lines = [re.sub(r"\s+", " ", l).strip().lower() for l in text.split("\n") if l.strip()]
+    close = []
+    for name in vendor_names:
+        n = name.lower()
+        best = max((difflib.SequenceMatcher(None, n, l).ratio() for l in lines), default=0)
+        if best >= 0.9:
+            close.append(name)
+    return close[0] if len(close) == 1 else None
+
+
+def parse_fields(text: str, vendor_names: list[str], hint: str | None = None, fuzzy: bool = False) -> dict[str, Any]:
     """Label-based field patterns over plain text. Returns fields, per-field confidence and line items."""
     t = text.replace("\r", "")
     detected = hint or detect_type(t)
@@ -72,6 +92,8 @@ def parse_fields(text: str, vendor_names: list[str], hint: str | None = None) ->
     sup = next((n for n in vendor_names if n.lower() in lower), None)
     if sup:
         put("supplier", sup, 95)
+    elif fuzzy and (near := fuzzy_supplier(t, vendor_names)):
+        put("supplier", near, 80)  # a near match from OCR text: shown as "check"
 
     po = re.search(r"\bPO[-\s]?(\d{3,})\b", t, I)
     if po:
@@ -177,6 +199,8 @@ def read_pages(data: bytes, ext: str, ocr: OcrEngine | None) -> list[dict[str, A
         try:
             if doc.needs_pass:
                 raise ValueError("password-protected PDF")
+            if doc.page_count > MAX_PAGES:
+                raise TooManyPages(doc.page_count)
             for i, page in enumerate(doc):
                 if i >= MAX_PAGES:
                     break
@@ -192,9 +216,16 @@ def read_pages(data: bytes, ext: str, ocr: OcrEngine | None) -> list[dict[str, A
     return pages
 
 
-def read_document(data: bytes, ext: str, vendor_names: list[str], hint: str | None, ocr: OcrEngine | None) -> dict[str, Any]:
+LLM_CONFIDENCE_CAP = 70  # an AI suggestion is always shown as "check"
+GAP_KEYS = ("number", "date", "total", "supplier")
+
+
+def read_document(data: bytes, ext: str, vendor_names: list[str], hint: str | None, ocr: OcrEngine | None,
+                  gap_filler: Callable[[str, str | None], dict[str, Any]] | None = None) -> dict[str, Any]:
     try:
         pages = read_pages(data, ext, ocr)
+    except TooManyPages as e:
+        return manual_only(f"This PDF has {e.n} pages; the limit is {MAX_PAGES}. Split it and upload the part you need.")
     except Exception:
         return manual_only("The file could not be read. Enter the fields by hand.")
     meta = [{"page": p["page"], "method": p["method"], "ocrScore": p["ocrScore"]} for p in pages]
@@ -214,7 +245,7 @@ def read_document(data: bytes, ext: str, vendor_names: list[str], hint: str | No
 
     detected = hint or detect_type(text_txt + "\n" + ocr_txt)
     a = parse_fields(text_txt, vendor_names, detected) if text_txt.strip() else {"fields": {}, "conf": {}, "lines": []}
-    b = parse_fields(ocr_txt, vendor_names, detected) if ocr_txt.strip() else {"fields": {}, "conf": {}, "lines": []}
+    b = parse_fields(ocr_txt, vendor_names, detected, fuzzy=True) if ocr_txt.strip() else {"fields": {}, "conf": {}, "lines": []}
     scores = [p["ocrScore"] for p in pages if p["method"] == "ocr_rapidocr" and p["ocrScore"] is not None]
     cap = min([OCR_CONFIDENCE_CAP] + [round(s * 100) for s in scores])
 
@@ -228,6 +259,22 @@ def read_document(data: bytes, ext: str, vendor_names: list[str], hint: str | No
     elif lines:
         methods["lines"] = "text_layer"
 
+    # Last resort for fields the label rules could not read: ask the model, but keep only values it can point to in the text.
+    llm_keys: list[str] = []
+    if gap_filler and (any(k not in fields for k in GAP_KEYS) or not lines):
+        try:
+            for k, v in gap_filler(text_txt + " " + ocr_txt, detected).items():
+                if k == "lines":
+                    if not lines and v:
+                        lines = [{"description": l["description"], "qty": l["qty"], "unitPrice": l.get("unitPrice", 0)} for l in v]
+                        conf["lines"], methods["lines"] = 65, "llm"
+                        llm_keys.append("lines")
+                elif k not in fields:
+                    fields[k], conf[k], methods[k] = v, LLM_CONFIDENCE_CAP, "llm"
+                    llm_keys.append(k)
+        except Exception:  # the model must never break reading a document
+            llm_keys = []
+
     found = [k for k in KEYS if k in conf]
     confidence = round(sum(conf[k] for k in found) / max(1, len(found)))
     all_text = text_txt + "\n" + ocr_txt
@@ -240,6 +287,8 @@ def read_document(data: bytes, ext: str, vendor_names: list[str], hint: str | No
         else "The text could not be read reliably."
     )
     n_ocr = sum(1 for p in pages if p["method"] == "ocr_rapidocr")
+    if llm_keys:
+        msg += f" {len(llm_keys)} field{'s' if len(llm_keys) > 1 else ''} suggested by the AI assistant ({', '.join(llm_keys)}): check {'them' if len(llm_keys) > 1 else 'it'}."
     if n_ocr:
         msg += f" {n_ocr} page{'s' if n_ocr > 1 else ''} read with OCR: check every field."
     if unread:
@@ -252,7 +301,7 @@ def read_document(data: bytes, ext: str, vendor_names: list[str], hint: str | No
         "fieldConfidence": conf,
         "fieldMethods": methods,
         "pages": meta,
-        "needsReview": n_ocr > 0 or bool(unread),
+        "needsReview": n_ocr > 0 or bool(unread) or bool(llm_keys),
     }
     if detected:
         out["detectedType"] = detected

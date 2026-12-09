@@ -25,6 +25,8 @@ class Settings(BaseSettings):
     s3_secret_key: str = ""
     s3_region: str = "us-east-1"
     max_upload_bytes: int = 20 * 1024 * 1024
+    seed_demo_users: bool | None = None  # None = on in development, off in production
+    signup_max_per_hour: int = 10  # per client address
 
     # extraction
     ocr_engine: str = "rapidocr"  # rapidocr | none

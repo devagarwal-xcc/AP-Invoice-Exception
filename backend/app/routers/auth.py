@@ -20,7 +20,7 @@ from ..deps import DB, CurrentUser, Token, require_roles
 from ..errors import ApiError
 from ..models import AuthSession, User, now_dt, now_iso
 from ..schemas import SessionCreate, SessionOut, SignupOut, UserCreate, UserDecision, UserOut
-from ..security import hash_password, new_salt, new_token, verify_password
+from ..security import burn_password_check, hash_password, new_salt, new_token, verify_password
 
 router = APIRouter(tags=["auth"])
 
@@ -38,7 +38,9 @@ def start_session(db, user: User) -> str:
 
 
 @router.post("/users", status_code=201, response_model=SignupOut)
-def create_user(body: UserCreate, db: DB):
+def create_user(body: UserCreate, request: Request, db: DB):
+    if not ratelimit.allow(f"signup|{request.client.host if request.client else '-'}", settings.signup_max_per_hour, 3600):
+        raise ApiError(429, "Too many sign-ups from this address. Try again later.", "rate_limited", headers={"Retry-After": "3600"})
     email = body.email.lower()
     if db.scalar(select(User).where(User.email == email)):
         raise ApiError(409, "An account with this email already exists")
@@ -87,8 +89,12 @@ def create_session(body: SessionCreate, request: Request, db: DB):
     if wait:
         raise ApiError(429, f"Too many failed sign-in attempts. Try again in {max(1, wait // 60)} minute(s).", "locked", headers={"Retry-After": str(wait)})
     user = db.scalar(select(User).where(User.email == body.email.lower()))
+    if not user:
+        burn_password_check(body.password)
     if not user or not verify_password(body.password, user.salt, user.hash):
-        ratelimit.record_failure(key)
+        if ratelimit.record_failure(key) == settings.login_max_failures:  # this attempt tripped the lockout: leave a trace
+            audit.log(db, actor_id=user.id if user else None, actor_name=body.email.lower()[:200], action="lockout", entity_type="user", entity_id=user.id if user else "unknown", detail=f"{settings.login_max_failures} failed sign-ins; locked for {settings.login_lockout_minutes} minutes")
+            db.commit()
         raise ApiError(401, "Incorrect email or password")
     ratelimit.reset(key)
     if user.status == "pending":

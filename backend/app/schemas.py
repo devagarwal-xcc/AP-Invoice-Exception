@@ -20,7 +20,7 @@ class UserOut(BaseModel):
 class UserCreate(BaseModel):
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
     email: Annotated[str, StringConstraints(strip_whitespace=True, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")]
-    password: Annotated[str, StringConstraints(min_length=8, max_length=200)]
+    password: Annotated[str, StringConstraints(min_length=8, max_length=200, pattern=r".*\S.*")]  # not just spaces
     role: Role
     managerCode: str | None = None
 
