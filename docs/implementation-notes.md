@@ -68,7 +68,9 @@ All requests accept an `Idempotency-Key` header (section 10). Every response car
 
 Implemented: server-side RBAC on every route; salted slow password hashes; revocable expiring sessions; sign-in lockout (audited) and signup rate limit; constant-time sign-in; manager sign-up code; clerk approval; append-only audit log for access decisions and uploads; file extension + signature + size + page-count checks; sandboxed downloads; optional ClamAV scanning that fails closed; request ids, security headers, body limits; idempotency keys; human approval before any email is sent or any extraction becomes a record; production start checks; no payment endpoint.
 
-Not implemented: sandboxing the PyMuPDF/OCR worker in a restricted process (they run in the API process; the OCR cap and timeout limit the blast radius), encryption at rest (the deployment's storage/database settings), retention/deletion rules (a policy decision), MFA / SSO / password reset (out of scope in section 2.3).
+Partly implemented: the PyMuPDF/OCR parsing runs in a separate worker process (`extraction_worker.py`) with a timeout, kill-and-replace and a Linux memory cap, verified in the Linux container with a real scan (default in production). It is process isolation, not a hardened sandbox (no seccomp, no container per file).
+
+Not implemented: encryption at rest (the deployment's storage/database settings), retention/deletion rules (a policy decision), MFA / SSO / password reset (out of scope in section 2.3).
 
 ## Section 12: acceptance criteria
 

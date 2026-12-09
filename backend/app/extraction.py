@@ -13,6 +13,7 @@ from typing import Any, Callable
 import pymupdf  # PyMuPDF
 
 from .config import settings
+from .extraction_worker import WorkerFailed
 from .ocr import OcrEngine
 
 CUR = {"$": "USD", "€": "EUR", "£": "GBP", "USD": "USD", "EUR": "EUR", "GBP": "GBP"}
@@ -224,10 +225,26 @@ LLM_CONFIDENCE_CAP = 70  # an AI suggestion is always shown as "check"
 GAP_KEYS = ("number", "date", "total", "supplier")
 
 
+def _isolated() -> bool:
+    mode = settings.extraction_isolation or ("process" if settings.app_env == "production" else "inline")
+    return mode == "process"
+
+
+def _pages(data: bytes, ext: str, ocr: OcrEngine | None) -> list[dict[str, Any]]:
+    """Open and OCR the pages: in a worker process when isolation is on (an OCR engine passed in is then ignored: the worker owns its own)."""
+    if _isolated():
+        from .extraction_worker import read_pages_isolated
+
+        return read_pages_isolated(data, ext)
+    return read_pages(data, ext, ocr)
+
+
 def read_document(data: bytes, ext: str, vendor_names: list[str], hint: str | None, ocr: OcrEngine | None,
                   gap_filler: Callable[[str, str | None], dict[str, Any]] | None = None) -> dict[str, Any]:
     try:
-        pages = read_pages(data, ext, ocr)
+        pages = _pages(data, ext, ocr)
+    except WorkerFailed as e:
+        return manual_only(f"The file could not be read safely ({e}). Enter the fields by hand.")
     except TooManyPages as e:
         return manual_only(f"This PDF has {e.n} pages; the limit is {MAX_PAGES}. Split it and upload the part you need.")
     except Exception:

@@ -31,6 +31,7 @@ uvicorn app.main:app --reload --port 4000
 | `MAIL_WEBHOOK_SECRET` | Shared secret for `POST /mail/inbound` (empty = disabled) |
 | `MANAGER_SIGNUP_CODE`, `SESSION_TTL_HOURS` | Sign-up code for managers; session lifetime |
 | `CLAMAV_HOST`, `CLAMAV_PORT` | Scan every upload with ClamAV (`docker compose --profile scan up -d clamav`). Empty = no scanning. If set but unreachable, uploads are refused (503), never waved through |
+| `EXTRACTION_ISOLATION`, `EXTRACTION_TIMEOUT_SECONDS`, `EXTRACTION_MEMORY_MB` | `process` opens and OCRs untrusted files in a separate worker process (default in production; the compose backend uses it): a crash, hang or runaway parser kills only a worker, the API answers "could not be read safely, enter it by hand" and the worker is replaced. Per-worker memory cap on Linux |
 | `OCR_MAX_CONCURRENT`, `OCR_PAGE_TIMEOUT_SECONDS`, `OCR_RETRIES` | OCR capacity: pages read at once, per-page timeout (a slow page is left for a person), bounded retries |
 | `MAINTENANCE_SECONDS` | How often due follow-ups are flagged and expired sessions / old idempotency keys are purged |
 
@@ -121,6 +122,7 @@ app/
   domain/metrics.py  dashboard / queue / report numbers (port of the browser selectors)
   mail.py        mail adapter: FakeMailProvider (tests/demo) and GmailProvider (send + poll)
   outbox.py      queued -> sent / failed delivery, retry; inbound.py: attach a real reply to its thread, deduplicated
+  extraction_worker.py  the isolated worker process that opens and OCRs untrusted files
   scanner.py idempotency.py maintenance.py  malware scan adapter (ClamAV), Idempotency-Key middleware, timer jobs (follow-ups due, cleanup)
   domain/followups.py  flags follow-ups that are due (notification only: a person sends them)
   seed/          workspace.seed.json (generated, see below)
@@ -146,4 +148,4 @@ tests/           pytest (in-memory SQLite)
 - File storage on MinIO is verified for real (`STORAGE_BACKEND=s3`; `S3_TEST_ENDPOINT=http://localhost:9000 pytest tests/test_s3_real.py` runs the adapter against it, and an uploaded document lands in the `ap-documents` bucket). The compose MinIO is **development only**: MinIO stopped publishing public images, so it uses `bitnamilegacy/minio` (a frozen, pinned archive with no security updates). In production use AWS S3, Cloudflare R2 or another managed S3 service and set `S3_ENDPOINT_URL` only for non-AWS ones.
 - The design doc's job queue is not built: extraction runs inside the upload request (OCR is capped, timed out and retried). See `docs/implementation-notes.md` for every place the built system differs from the design document.
 - PostgreSQL 16 is verified: the full suite passes on it, the app runs on it, the end-to-end smoke test passes, and 12 simultaneous commands applied without a lost update (the row lock works).
-- No email verification, MFA or password reset (out of scope in the doc). TLS is the deployment's job. Rate limits are in memory per process (use Redis/Postgres for several workers). No sandboxing of the extraction worker (PyMuPDF/OCR parse untrusted files in the API process; ClamAV scanning is available but optional).
+- No email verification, MFA or password reset (out of scope in the doc). TLS is the deployment's job. Rate limits are in memory per process (use Redis/Postgres for several workers). The extraction worker is a separate process with a timeout, a kill-and-replace on failure and (on Linux) a memory cap, but it is not a hardened sandbox (no seccomp or container-per-file); ClamAV scanning is available but optional.

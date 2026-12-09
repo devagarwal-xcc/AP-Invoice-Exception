@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from . import errors, maintenance, models, workspace_store  # noqa: F401  (models import registers tables)
+from . import errors, extraction_worker, maintenance, models, workspace_store  # noqa: F401  (models import registers tables)
 from .config import settings
 from .hardening import HardeningMiddleware, validate_production
 from .idempotency import IdempotencyMiddleware
@@ -52,6 +52,7 @@ async def lifespan(_: FastAPI):
     for task in (poller, housekeeping):
         if task:
             task.cancel()
+    extraction_worker.shutdown()
 
 
 app = FastAPI(title="AP Invoice Exception API", version="0.1.0", lifespan=lifespan, docs_url=None if settings.app_env == "production" else "/api/docs", openapi_url=None if settings.app_env == "production" else "/api/openapi.json", redoc_url=None)

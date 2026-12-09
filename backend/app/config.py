@@ -36,6 +36,9 @@ class Settings(BaseSettings):
     ocr_max_concurrent: int = 2  # OCR is CPU-heavy: at most this many pages are read at once
     ocr_page_timeout_seconds: float = 45.0
     ocr_retries: int = 1  # extra attempts for a page whose OCR call failed
+    extraction_isolation: str | None = None  # "process" = read untrusted files in a worker process; "inline" = in the API process. None = process in production, inline otherwise
+    extraction_timeout_seconds: float = 90.0
+    extraction_memory_mb: int = 4096  # per worker (Linux only); 0 = no cap
     clamav_host: str = ""  # set to scan every upload with ClamAV; empty = no scanning
     clamav_port: int = 3310
 

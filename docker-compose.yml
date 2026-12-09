@@ -48,6 +48,7 @@ services:
       DATABASE_URL: postgresql+psycopg://ap:ap@postgres:5432/ap_exception
       S3_ENDPOINT_URL: http://minio:9000
       UPLOAD_DIR: /app/data/uploads
+      EXTRACTION_ISOLATION: process      # untrusted files are opened in a separate worker process
       CORS_ORIGINS: '["http://localhost:8080"]'
     depends_on:
       postgres: {condition: service_healthy}
