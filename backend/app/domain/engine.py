@@ -297,3 +297,11 @@ def classify(invoice: Dict, ctx: Dict, settings: Dict) -> Dict:
     return finish({**base, "status": "Matched", "exceptionType": None, "diagnosis": diag, "confidence": 93 if within else 97,
                    "recommendedAction": "Approve for payment release", "actionKind": "approve_release",
                    "reasoningSteps": steps, "draftEmail": None, "matchLines": lines})
+
+
+def is_closed(inv: Dict) -> bool:
+    return inv["status"] in ("Resolved", "Rejected") or (inv["status"] == "Matched" and inv.get("approval") is not None)
+
+
+def is_open(inv: Dict) -> bool:
+    return inv["status"] != "Processing" and not is_closed(inv)

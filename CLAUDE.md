@@ -31,7 +31,7 @@ Backend (from `backend/`, venv at `.venv`):
 uvicorn app.main:app --reload --port 4000     # docs at /api/docs
 docker compose up -d                          # (repo root) PostgreSQL + MinIO; set DATABASE_URL in .env to use it
 python -m app.migrate                         # apply migrations (also runs at startup)
-pytest                                        # in-memory SQLite + fake OCR, 30 tests
+pytest                                        # in-memory SQLite + fake OCR, 45 tests
 ```
 
 Frontend (from `frontend/`):
@@ -42,7 +42,7 @@ npm run dev            # Vite on :5173, proxies /api -> http://localhost:4000
 npm run typecheck      # must pass
 npm run smoke          # store-level flow tests, no backend needed
 npm run build
-npm run seed:export    # regenerate backend/app/seed/workspace.seed.json from src/mock/
+npm run seed:export    # regenerate backend/app/seed/workspace.seed.json AND backend/tests/golden/engine_golden.json (always together; the Python engine is tested against them)
 ```
 
 Port 5173 may already be taken on this machine; Vite then picks 5174/5175 (the proxy still works).
@@ -56,6 +56,10 @@ Port 5173 may already be taken on this machine; Vite then picks 5174/5175 (the p
 The frontend still runs the agent rules in the browser and persists its whole state as one versioned document: `GET/PUT /api/v1/workspace`. The read-only resource endpoints (`/invoices`, `/vendors`, ...) are views over that document. The seed is built by TypeScript (`frontend/src/mock/buildSeed.ts` + agent engine) and exported to JSON; do not hand-edit the JSON.
 
 Planned direction: real tables per resource, per-record writes, agent rules moved server-side, 409 on stale `baseVersion`. Do this incrementally and keep the frontend working.
+
+## Rules live in two places (until phase 3 is done)
+
+The agent rules exist in TypeScript (`frontend/src/agent/engine.ts`, `store/ops.ts`, `agent/chat.ts`) and Python (`backend/app/domain/`). Change one, change the other, then run `npm run seed:export` and `pytest`: the parity tests fail if they drift. The end state is the browser calling server endpoints and the TypeScript copy being deleted.
 
 ## Conventions
 
@@ -72,7 +76,7 @@ Planned direction: real tables per resource, per-record writes, agent rules move
 | 1 | Identity and access: revocable + expiring sessions, audit log, lockout, role gating | done |
 | 2 | Extraction: PyMuPDF -> OCR cascade, per-page/field method, magic-byte checks, hash reuse | done (RapidOCR untested on a real scan: needs Python <= 3.13) |
 | 3 | Real tables for vendors/POs/GRNs/invoices/threads/exceptions/settings; frontend per-record calls | next |
-| 4 | Server-side matching, duplicate detection, classification (port `frontend/src/agent/engine.ts`), confirm/discard + PO linking | next |
+| 4 | Server-side matching, duplicate detection, classification, agent runner, assistant (ported, parity-tested against the TS engine); manager-only `PUT /settings` with re-evaluation | engine, runner, assistant, settings done. Still to do: server-side confirm/discard + PO linking, approve/hold/escalate/reject/send actions as endpoints |
 | 5 | LLM gateway (Claude) | needs `ANTHROPIC_API_KEY` |
 | 6 | Communication: Gmail draft/send/reply, follow-ups, job queue | needs Gmail credentials |
 | 7 | Exception queue, reports, dashboard metrics, assistant endpoint, SSE | planned |
@@ -85,3 +89,4 @@ Work happens on branch `feature/fastapi-backend`; nothing is pushed to `main`.
 - 2026-12-09: Split into `frontend/` and `backend/`; removed the Express prototype server (still in git history at `bee3dbf`, `server/`).
 - 2026-12-09: Built the FastAPI backend (auth, workspace sync, read resources, document upload); frontend switched to `/api/v1` paths.
 - 2026-12-09: Phases 0-2 on `feature/fastapi-backend`: .env + docker-compose + Alembic + storage adapter; audit log, session expiry, sign-in lockout, requester gating; PyMuPDF/OCR extraction cascade. 30 pytest tests pass; verified a real server boot with startup migrations and a real PDF upload.
+- 2026-12-09: Phase 4a: Python rules engine, agent runner and assistant, parity-tested against golden TS output (50 classifications, 5 rule scenarios, 25 assistant answers); manager-only settings enforced server-side (`PUT /settings`, and via `PUT /workspace`); `GET /assistant/query`. 45 tests pass.

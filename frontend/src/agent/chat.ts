@@ -80,7 +80,7 @@ function buyerUpdates(inv: Invoice, threads: Thread[], audit: AppData['audit']):
   return out.sort((a, b) => b.when - a.when);
 }
 
-export function answerQuestion(q: string, s: Pick<AppData, 'invoices' | 'threads' | 'audit' | 'vendors'>): ChatAnswer {
+export function answerQuestion(q: string, s: Pick<AppData, 'invoices' | 'threads' | 'audit' | 'vendors'>, now: number = Date.now()): ChatAnswer {
   const text = q.trim();
   const inv = findInvoice(text, s.invoices);
 
@@ -101,7 +101,7 @@ export function answerQuestion(q: string, s: Pick<AppData, 'invoices' | 'threads
     if (inv.resolution) facts.push({ label: 'Resolution', value: inv.resolution, tone: 'ok' });
 
     const heading = buyer.length
-      ? `${inv.id}: the buyer has updated this invoice ${fmtRelative(buyer[0].when)}.`
+      ? `${inv.id}: the buyer has updated this invoice ${fmtRelative(buyer[0].when, now)}.`
       : wantsBuyer
         ? `${inv.id}: no buyer update has been recorded yet.`
         : `Here is where ${inv.id} stands.`;

@@ -4,10 +4,10 @@ def test_workspace_roundtrip_and_version(client, clerk):
     assert len(ws["data"]["invoices"]) == 50
     assert client.get("/api/v1/workspace/version", headers=clerk).json()["version"] == v
 
-    ws["data"]["settings"]["_touched"] = True
+    ws["data"]["feed"] = [{"id": "x", "ts": 1, "kind": "auto", "text": "touched", "actor": "Agent"}]
     r = client.put("/api/v1/workspace", json={"baseVersion": v, "data": ws["data"]}, headers=clerk)
     assert r.status_code == 200 and r.json()["version"] == v + 1
-    assert client.get("/api/v1/workspace", headers=clerk).json()["data"]["settings"]["_touched"] is True
+    assert client.get("/api/v1/workspace", headers=clerk).json()["data"]["feed"][0]["text"] == "touched"
 
 
 def test_workspace_rejects_bad_body(client, clerk):

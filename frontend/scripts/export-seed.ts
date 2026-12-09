@@ -8,6 +8,7 @@ import { buildInitialState } from '../src/mock/buildSeed';
 import { pickPersisted } from '../src/store/persist';
 import { classify } from '../src/agent/engine';
 import { contextFor, reclassifyAll } from '../src/store/ops';
+import { answerQuestion } from '../src/agent/chat';
 
 const root = resolve(process.cwd(), '../backend');
 const write = (rel: string, data: unknown) => {
@@ -46,4 +47,10 @@ for (const [name, patch] of Object.entries(PATCHES)) {
     feedHead: c.feed.slice(0, 5).map((f) => [f.kind, f.text]),
   };
 }
-console.log('wrote', write('tests/golden/engine_golden.json', { now, classify: classifyGolden, scenarios }));
+const someRef = Object.values(state.invoices)[3].vendorRef;
+const invs = Object.values(state.invoices);
+const byBuyer = state.threads.find((t) => t.counterpartType === 'requester' && t.messages.some((m) => m.direction === 'in'))?.invoiceId ?? state.audit.find((x) => x.role === 'Requester')?.invoiceId;
+const dynamic = [byBuyer, invs.find((i) => i.awaitingReply)?.id, invs.find((i) => i.status === 'Resolved')?.id, invs.find((i) => i.status === 'On hold')?.id, invs.find((i) => i.status === 'Rejected')?.id, invs.find((i) => i.approval === 'auto')?.id, invs.find((i) => i.escalated)?.id].filter(Boolean).flatMap((id) => [`status of ${id}`, `${id} buyer reply`]);
+const QUESTIONS = [...dynamic, 'status of INV-2209', 'INV-2207 any buyer reply?', 'what about PO-7766', '2207', 'inv 2210 update', someRef, 'INV-9999', 'status of 123456', 'Which invoices are open?', 'which invoices are awaiting a reply', 'hello'];
+const assistant = Object.fromEntries(QUESTIONS.map((q) => [q, answerQuestion(q, state, now)]));
+console.log('wrote', write('tests/golden/engine_golden.json', { now, classify: classifyGolden, scenarios, assistant }));

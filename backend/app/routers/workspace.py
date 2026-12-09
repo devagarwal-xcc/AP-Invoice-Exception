@@ -41,11 +41,13 @@ def read_version(db: DB, _u: CurrentUser):
 
 
 @router.put("", response_model=WorkspaceVersion)
-def replace_workspace(body: WorkspaceSave, db: DB, _u: CurrentUser):
+def replace_workspace(body: WorkspaceSave, db: DB, user: CurrentUser):
     missing = [k for k in REQUIRED if k not in body.data]
     if missing or not isinstance(body.data["audit"], list):
         raise ApiError(422, f"data is missing: {', '.join(missing) or 'audit must be a list'}")
     ws = get_ws(db)
+    if user.role != "manager" and body.data["settings"] != ws.data.get("settings"):
+        raise ApiError(403, "Only a manager can change Settings")  # enforced here, not just hidden in the UI
     ws.version, ws.updated_at, ws.data = ws.version + 1, now_iso(), body.data
     db.commit()
     return WorkspaceVersion(version=ws.version, updatedAt=ws.updated_at)

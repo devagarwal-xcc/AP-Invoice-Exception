@@ -75,3 +75,11 @@ def test_formatting_matches_javascript():
     assert fmt_num(1234567) == "1,234,567" and fmt_num(2.5) == "3"  # JS rounds half up, Python's round() would give 2
     assert fmt_pct(3.25) == "+3.3%" and fmt_pct(-1.05, 1) == "-1.1%" and fmt_pct(0.04) == "+0.0%"
     assert to_fixed(1.005, 2) == "1.00" and to_fixed(-0.001, 2) == "-0.00"
+
+
+def test_assistant_answers_match_typescript():
+    from app.domain.assistant import answer_question
+
+    assert len(GOLDEN["assistant"]) >= 15
+    for q, expected in GOLDEN["assistant"].items():
+        assert_same(norm(answer_question(q, SEED, GOLDEN["now"])), norm(expected), q)

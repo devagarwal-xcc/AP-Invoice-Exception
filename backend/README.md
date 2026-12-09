@@ -44,7 +44,7 @@ Errors always look like `{"error": "message", "code"?: "..."}`.
 | `/audit-log?action=` | `GET` (manager) | Append-only: sign-ups, approvals/declines/revocations, document uploads |
 | `/sessions` | `POST` (public) | Sign in, returns `{user, token}` (201). 5 failures lock that email+client for 15 min (429 + `Retry-After`) |
 | `/sessions/current` | `DELETE` | Sign out (204) |
-| `/workspace` | `GET`, `PUT` | The shared state the web app syncs with. `PUT` replaces it (last write wins), bumps `version` |
+| `/workspace` | `GET`, `PUT` | The shared state the web app syncs with. `PUT` replaces it (last write wins), bumps `version`; a non-manager cannot change `settings` through it (403) |
 | `/workspace/version` | `GET` | Cheap polling |
 | `/workspace/resets` | `POST` | Re-seed the demo data (201) |
 | `/vendors`, `/vendors/{id}` | `GET` | |
@@ -52,7 +52,9 @@ Errors always look like `{"error": "message", "code"?: "..."}`.
 | `/goods-receipts`, `/goods-receipts/{po_no}` | `GET` | Keyed by PO number |
 | `/invoices?status=&vendorId=`, `/invoices/{id}` | `GET` | Detail includes vendor, PO, GRN, threads, audit |
 | `/threads?invoiceId=`, `/audit-entries?invoiceId=` | `GET` | |
-| `/settings`, `/catalog` | `GET` | |
+| `/settings` | `GET`, `PUT` (manager) | `PUT` takes a partial patch (validated), changes the rules and re-evaluates every open invoice server-side; returns `{settings, result, version}` |
+| `/catalog` | `GET` | |
+| `/assistant/query?q=` | `GET` (clerk/manager) | Invoice assistant: status, diagnosis, next step and latest buyer/supplier updates for an invoice or PO number. Read-only, deterministic, from stored data |
 | `/documents?name=&hint=` | `POST` (clerk/manager) | Raw file bytes (PDF/PNG/JPG, 20 MB; extension and file signature must agree). Stores the file, reads it with PyMuPDF then OCR, returns fields, per-field confidence, and the method per page/field |
 | `/documents/{id}/file` | `GET` | Original file |
 | `GET /api/health` | `GET` (public, not versioned) | |
@@ -75,10 +77,15 @@ app/
   ocr.py         OCR adapter (RapidOCR; fake in tests; none = manual entry)
   storage.py     file storage adapter (local disk / S3 / MinIO)
   seeding.py     demo users + workspace seed
-  routers/       auth.py, workspace.py, resources.py, documents.py
+  domain/        engine.py (3-way match, duplicates, classification, drafts), agent.py (apply decisions, audit, feed), assistant.py, fmt.py (JS-compatible formatting)
+  routers/       auth.py, workspace.py, resources.py, documents.py, assistant.py
   seed/          workspace.seed.json (generated, see below)
 tests/           pytest (in-memory SQLite)
 ```
+
+## Rules engine and parity tests
+
+`app/domain` is a Python port of the browser's agent rules. `tests/test_engine_parity.py` requires it to reproduce the TypeScript results exactly: all 50 seeded classifications, five rule-change scenarios (audit text and feed entries included) and 25 assistant answers, from golden data written by `npm run seed:export` in `frontend/` (regenerate seed and golden together, always).
 
 ## Seed data
 

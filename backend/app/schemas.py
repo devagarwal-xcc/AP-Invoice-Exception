@@ -57,3 +57,23 @@ class WorkspaceOut(WorkspaceVersion):
 class WorkspaceSave(BaseModel):
     baseVersion: int | None = None
     data: dict[str, Any] = Field(...)
+
+
+class TemplatePatch(BaseModel):
+    name: str | None = None
+    subject: str | None = None
+    body: str | None = None
+
+
+class SettingsPatch(BaseModel):
+    """Manager-editable rules. Only the fields sent are changed."""
+
+    priceTolPct: float | None = Field(None, ge=0, le=100)
+    priceTolAmt: float | None = Field(None, ge=0)
+    qtyTolPct: float | None = Field(None, ge=0, le=100)
+    autoApproveUnder: float | None = Field(None, ge=0)
+    managerThreshold: float | None = Field(None, ge=0)
+    dupSensitivity: Literal["Low", "Medium", "High"] | None = None
+    followUpHours: float | None = Field(None, gt=0)
+    autonomy: Literal["suggest", "auto"] | None = None
+    templates: dict[Literal["price", "qty", "grn", "po", "duplicate"], TemplatePatch] | None = None

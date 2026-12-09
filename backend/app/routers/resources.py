@@ -2,14 +2,19 @@
 
 GET /vendors, /vendors/{id}, /purchase-orders, /purchase-orders/{no}, /goods-receipts, /goods-receipts/{no},
 GET /invoices?status=&vendorId=, /invoices/{id}, /threads?invoiceId=, /audit-entries?invoiceId=,
-GET /settings, /catalog
+GET /settings, PUT /settings (manager), GET /catalog
 """
-from typing import Any
+import copy
+import time
+from typing import Annotated, Any
 
 from fastapi import APIRouter
 
-from ..deps import DB, STAFF, CurrentUser
+from ..deps import DB, STAFF, CurrentUser, require_roles
+from ..domain.agent import add_feed, reclassify_all
 from ..errors import ApiError
+from ..models import User, now_iso
+from ..schemas import SettingsPatch
 from .workspace import get_ws
 
 router = APIRouter(tags=["resources"], dependencies=[STAFF])
@@ -121,3 +126,21 @@ def read_settings(db: DB, _u: CurrentUser):
 @router.get("/catalog")
 def read_catalog(db: DB, _u: CurrentUser):
     return _data(db)["catalog"]
+
+
+@router.put("/settings")
+def update_settings(body: SettingsPatch, db: DB, manager: Annotated[User, require_roles("manager")]):
+    """Manager-only. Changes the matching rules and immediately re-evaluates every open invoice."""
+    ws = get_ws(db)
+    data = copy.deepcopy(ws.data)
+    patch = body.model_dump(exclude_none=True)
+    for name, t in (patch.pop("templates", None) or {}).items():
+        data["settings"]["templates"][name].update({k: v for k, v in t.items() if v is not None})
+    data["settings"].update(patch)
+    now = int(time.time() * 1000)
+    result = reclassify_all(data, manager.name, now)
+    add_feed(data, "rules", f"Rules updated by {manager.name}: {result['evaluated']} open invoices re-evaluated "
+             f"({result['resolved']} resolved, {result['newExceptions']} new exceptions)", None, manager.name, now)
+    ws.version, ws.updated_at, ws.data = ws.version + 1, now_iso(), data
+    db.commit()
+    return {"settings": data["settings"], "result": result, "version": ws.version}
