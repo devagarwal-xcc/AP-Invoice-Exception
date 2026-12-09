@@ -1,0 +1,48 @@
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=BASE_DIR / ".env", extra="ignore")
+
+    app_env: str = "development"
+    database_url: str = f"sqlite:///{(BASE_DIR / 'data' / 'app.db').as_posix()}"
+    cors_origins: list[str] = ["http://localhost:5173", "http://localhost:5180", "http://localhost:4173"]
+    manager_signup_code: str = "NW-MGR-2026"
+    session_ttl_hours: int = 12
+    login_max_failures: int = 5
+    login_lockout_minutes: int = 15
+
+    # storage
+    storage_backend: str = "local"  # local | s3
+    upload_dir: Path = BASE_DIR / "data" / "uploads"
+    s3_endpoint_url: str = ""
+    s3_bucket: str = "ap-documents"
+    s3_access_key: str = ""
+    s3_secret_key: str = ""
+    s3_region: str = "us-east-1"
+    max_upload_bytes: int = 20 * 1024 * 1024
+
+    # extraction
+    ocr_engine: str = "rapidocr"  # rapidocr | none
+    ocr_dpi: int = 200
+    ocr_min_text_chars: int = 30
+
+    # integrations (fake providers until keys are filled in .env)
+    llm_provider: str = "fake"  # fake | anthropic
+    anthropic_api_key: str = ""
+    anthropic_model: str = "claude-sonnet-5-5"
+    mail_provider: str = "fake"  # fake | gmail
+    gmail_client_id: str = ""
+    gmail_client_secret: str = ""
+    gmail_refresh_token: str = ""
+    gmail_sender: str = ""
+    gmail_poll_seconds: int = 60
+
+    seed_file: Path = BASE_DIR / "app" / "seed" / "workspace.seed.json"
+
+
+settings = Settings()

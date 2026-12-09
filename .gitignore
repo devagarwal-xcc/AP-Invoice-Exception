@@ -3,10 +3,8 @@ node_modules/
 
 # Build output
 dist/
+build/
 *.tsbuildinfo
-
-# Backend database (created on first start from the seed data)
-server/data/
 *.tmp
 
 # Logs
@@ -16,10 +14,17 @@ npm-debug.log*
 # Environment / secrets
 .env
 .env.*
+!.env.example
 
 # Test output (e2e screenshots)
-/*.png
+frontend/*.png
 coverage/
+
+# Python (in case the backend uses it)
+__pycache__/
+*.py[cod]
+.venv/
+venv/
 
 # Editor / OS files
 .vscode/
@@ -29,3 +34,8 @@ Thumbs.db
 
 # Internal brief (not part of the code)
 *.pdf
+
+# Backend runtime data (SQLite db, uploaded files) and virtualenv
+backend/data/
+backend/.venv/
+.pytest_cache/

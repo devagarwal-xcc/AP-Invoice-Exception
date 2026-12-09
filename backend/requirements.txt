@@ -1,0 +1,18 @@
+fastapi>=0.115
+uvicorn[standard]>=0.30
+sqlalchemy>=2.0
+alembic>=1.13
+psycopg[binary]>=3.2
+pydantic-settings>=2.4
+python-multipart>=0.0.9
+pymupdf>=1.24
+pillow>=10
+boto3>=1.34
+anthropic>=0.40
+google-api-python-client>=2.100
+google-auth-oauthlib>=1.2
+# OCR fallback (needs a Python version that ONNX Runtime supports, i.e. 3.9-3.13). Optional at runtime.
+rapidocr-onnxruntime>=1.3; python_version < "3.14"
+# dev / test
+pytest>=8
+httpx>=0.27
