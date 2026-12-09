@@ -13,11 +13,28 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const token = getToken();
   const res = await fetch(`/api${path}`, { headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, ...init });
   if (res.status === 401) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
-  if (!res.ok) throw new Error(`${init?.method ?? 'GET'} /api${path} failed: ${res.status} ${res.statusText}`);
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(body.error ?? `${init?.method ?? 'GET'} /api${path} failed: ${res.status} ${res.statusText}`);
+  }
   return (await res.json()) as T;
 }
 
+export interface CommandResult {
+  version: number;
+  data: PersistedData;
+  toasts: { tone: 'success' | 'info' | 'warning' | 'error'; title: string; message?: string }[];
+}
+export type InvoiceActionBody = { action: 'approve' | 'send' | 'escalate' | 'hold' | 'release' | 'reject' | 'override' | 'not_duplicate'; reason?: string; note?: string; alt?: 'approve' | 'reject' | 'resolve' };
+const post = <T>(path: string, body?: unknown, method = 'POST') => call<T>(path, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+
 export const api = {
+  /** Decisions run on the server under the signed-in user's real role; each returns the new workspace. */
+  invoiceAction: (id: string, body: InvoiceActionBody) => post<CommandResult>(`/v1/invoices/${encodeURIComponent(id)}/actions`, body),
+  bulkApprove: (invoiceIds: string[]) => post<CommandResult>('/v1/invoices/bulk-actions', { action: 'approve', invoiceIds }),
+  resetDraft: (id: string) => post<CommandResult>(`/v1/invoices/${encodeURIComponent(id)}/draft-resets`),
+  putSettings: (patch: Record<string, unknown>) => post<CommandResult>('/v1/settings', patch, 'PUT'),
+  putTemplate: (key: string, tpl: { name: string; subject: string; body: string }) => post<CommandResult>(`/v1/settings/templates/${key}`, tpl, 'PUT'),
   getState: () => call<StateResponse>('/v1/workspace'),
   getVersion: () => call<{ version: number; updatedAt: string }>('/v1/workspace/version'),
   saveState: (data: PersistedData, baseVersion: number) => call<{ version: number; updatedAt: string }>('/v1/workspace', { method: 'PUT', body: JSON.stringify({ baseVersion, data }) }),

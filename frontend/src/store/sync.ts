@@ -71,6 +71,7 @@ export async function connectBackend() {
   try {
     const res = await api.getState();
     useStore.getState().hydrate(res.data, res.version, { newEpoch: true });
+    useStore.setState({ serverMode: true });
   } catch (e) {
     useStore.setState({ loadError: (e as Error).message });
     return;

@@ -31,7 +31,7 @@ Backend (from `backend/`, venv at `.venv`):
 uvicorn app.main:app --reload --port 4000     # docs at /api/docs
 docker compose up -d                          # (repo root) PostgreSQL + MinIO; set DATABASE_URL in .env to use it
 python -m app.migrate                         # apply migrations (also runs at startup)
-pytest                                        # in-memory SQLite + fake OCR, 45 tests
+pytest                                        # in-memory SQLite + fake OCR, 80 tests
 ```
 
 Frontend (from `frontend/`):
@@ -59,6 +59,8 @@ Planned direction: real tables per resource, per-record writes, agent rules move
 
 ## Rules live in two places (until phase 3 is done)
 
+In the browser, `useStore` has a `serverMode` flag set once the backend answers: decisions then call `/api/v1/invoices/{id}/actions` etc. and hydrate from the response. With the flag off (smoke tests, the golden exporter) the local TypeScript implementations run; they are the parity oracle. A stale `PUT /workspace` gets 409, so an old tab cannot undo a server decision.
+
 The agent rules exist in TypeScript (`frontend/src/agent/engine.ts`, `store/ops.ts`, `agent/chat.ts`) and Python (`backend/app/domain/`). Change one, change the other, then run `npm run seed:export` and `pytest`: the parity tests fail if they drift. The end state is the browser calling server endpoints and the TypeScript copy being deleted.
 
 ## Conventions
@@ -76,7 +78,7 @@ The agent rules exist in TypeScript (`frontend/src/agent/engine.ts`, `store/ops.
 | 1 | Identity and access: revocable + expiring sessions, audit log, lockout, role gating | done |
 | 2 | Extraction: PyMuPDF -> OCR cascade, per-page/field method, magic-byte checks, hash reuse | done (RapidOCR untested on a real scan: needs Python <= 3.13) |
 | 3 | Real tables for vendors/POs/GRNs/invoices/threads/exceptions/settings; frontend per-record calls | next |
-| 4 | Server-side matching, duplicate detection, classification, agent runner, assistant (ported, parity-tested against the TS engine); manager-only `PUT /settings` with re-evaluation | engine, runner, assistant, settings done. Still to do: server-side confirm/discard + PO linking, approve/hold/escalate/reject/send actions as endpoints |
+| 4 | Server-side matching, duplicate detection, classification, agent runner, assistant; **human decisions as server commands** (approve/send/escalate/hold/release/reject/override/not-duplicate, draft reset, bulk, rule + template changes) under the real session role; frontend wired to them ("server mode") | done, parity-tested (25 decision scenarios). Still local: new-invoice demo, simulated replies/follow-ups, document confirm/discard + PO linking, draft keystrokes |
 | 5 | LLM gateway (Claude) | needs `ANTHROPIC_API_KEY` |
 | 6 | Communication: Gmail draft/send/reply, follow-ups, job queue | needs Gmail credentials |
 | 7 | Exception queue, reports, dashboard metrics, assistant endpoint, SSE | planned |
@@ -90,3 +92,4 @@ Work happens on branch `feature/fastapi-backend`; nothing is pushed to `main`.
 - 2026-12-09: Built the FastAPI backend (auth, workspace sync, read resources, document upload); frontend switched to `/api/v1` paths.
 - 2026-12-09: Phases 0-2 on `feature/fastapi-backend`: .env + docker-compose + Alembic + storage adapter; audit log, session expiry, sign-in lockout, requester gating; PyMuPDF/OCR extraction cascade. 30 pytest tests pass; verified a real server boot with startup migrations and a real PDF upload.
 - 2026-12-09: Phase 4a: Python rules engine, agent runner and assistant, parity-tested against golden TS output (50 classifications, 5 rule scenarios, 25 assistant answers); manager-only settings enforced server-side (`PUT /settings`, and via `PUT /workspace`); `GET /assistant/query`. 45 tests pass.
+- 2026-12-09: Phase 4c: human decisions are server commands (real role from the session, row-locked, audited); store wired to them; verified in a real browser (clerk approves in the UI, audit shows the clerk). Known prototype strings kept for parity: escalation text names Daniel Weber, and the escalation target is not yet a configurable manager. 80 tests pass.

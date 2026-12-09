@@ -5,6 +5,7 @@ import type { DocType, DraftEmail, EmailTemplate, Invoice, Message, Role, Settin
 import { buildLines, netDays, totals } from './invoiceMath';
 import { emptyData, type PersistedData } from './persist';
 import { api, syncFlags, v1 } from './api';
+import type { CommandResult } from './api';
 import { mConfirmDocument, mDiscardDocument, type DocForm } from './documents';
 import { AGENT, addFeed, logAudit, notify, pushToast, reclassifyAll, requesterActor, runAgent, supplierActor, uid, userActor, type ActorRef } from './ops';
 import { primaryAction } from '../agent/engine';
@@ -63,6 +64,8 @@ export interface SyncState {
   /** Version of the backend database this tab last saw or wrote. */
   serverVersion: number;
   syncStatus: 'idle' | 'saving' | 'error';
+  /** True once connected to the backend: decisions then run on the server under the signed-in user's role. */
+  serverMode: boolean;
 }
 
 export type Store = AppData & SyncState & Actions;
@@ -426,12 +429,13 @@ ${t.counterpartName.split(' ')[0]}`;
         });
     }
 
-    return {
+    const base: Store = {
       ...emptyData(),
       loaded: false,
       loadError: null,
       serverVersion: 0,
       syncStatus: 'idle',
+      serverMode: false,
 
       hydrate: (data, version, opts = {}) => {
         syncFlags.applyingRemote = true;
@@ -876,6 +880,39 @@ ${t.counterpartName.split(' ')[0]}`;
           addFeed(s, 'rules', `${USERS[s.role].name} updated the "${tpl.name}" template (${n} draft${n === 1 ? '' : 's'} refreshed)`, undefined, USERS[s.role].name, now);
           pushToast(s, 'success', 'Template saved', `${n} open draft${n === 1 ? '' : 's'} refreshed with the new wording`);
         }),
+    };
+
+    // Server mode: every human decision is a REST command applied by the backend (real role, audited, versioned).
+    // Without a backend (tests, the golden-data exporter) the local implementations above run unchanged.
+    const runRemote = async (fn: () => Promise<CommandResult>) => {
+      try {
+        const r = await fn();
+        get().hydrate(r.data, r.version);
+        set((s) => {
+          for (const t of r.toasts) pushToast(s, t.tone, t.title, t.message);
+        });
+      } catch (e) {
+        set((s) => pushToast(s, 'error', 'That could not be done', (e as Error).message));
+      }
+    };
+    const viaServer = <K extends keyof Actions>(k: K, remote: Actions[K]): Actions[K] =>
+      ((...a: unknown[]) => ((get().serverMode ? remote : base[k]) as (...x: unknown[]) => unknown)(...a)) as Actions[K];
+    const decide = (id: string, body: Parameters<typeof api.invoiceAction>[1]) => void runRemote(() => api.invoiceAction(id, body));
+
+    return {
+      ...base,
+      approve: viaServer('approve', (id) => decide(id, { action: 'approve' })),
+      bulkApprove: viaServer('bulkApprove', (ids) => void runRemote(() => api.bulkApprove(ids))),
+      sendDraft: viaServer('sendDraft', (id) => decide(id, { action: 'send' })),
+      escalate: viaServer('escalate', (id, note) => decide(id, { action: 'escalate', note })),
+      hold: viaServer('hold', (id, reason) => decide(id, { action: 'hold', reason })),
+      releaseHold: viaServer('releaseHold', (id) => decide(id, { action: 'release' })),
+      reject: viaServer('reject', (id, reason) => decide(id, { action: 'reject', reason })),
+      override: viaServer('override', (id, alt, reason) => decide(id, { action: 'override', alt, reason })),
+      notDuplicate: viaServer('notDuplicate', (id, reason) => decide(id, { action: 'not_duplicate', reason })),
+      regenerateDraft: viaServer('regenerateDraft', (id) => void runRemote(() => api.resetDraft(id))),
+      updateSettings: viaServer('updateSettings', (patch, label) => void runRemote(() => api.putSettings({ ...patch, label }))),
+      updateTemplate: viaServer('updateTemplate', (key, tpl) => void runRemote(() => api.putTemplate(key, tpl))),
     };
   }),
 );
