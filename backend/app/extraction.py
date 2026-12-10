@@ -24,8 +24,27 @@ OCR_CONFIDENCE_CAP = 80  # below the UI's "check" threshold (85): OCR output is 
 KEYS = ["number", "date", "supplier", "poNo", "lines"]
 
 
-def _num(x: str) -> float:
-    return float(x.replace(",", ""))
+# An amount with 2 decimals in either convention: 1,234.56  1.234,56  1 234,56  1234,56  1234.56
+AMT = r"(?:\d{1,3}(?:[.,\s]\d{3})+|\d+)[.,]\d{2}"
+
+
+_WELL_FORMED = re.compile(r"^\d{1,3}(?:[.,]\d{3})*(?:[.,]\d{2})?$|^\d+(?:[.,]\d{2})?$")
+
+
+def _num(x: str) -> float | None:
+    """Parse an amount written either way: 1,234.56 (US/UK) or 1.234,56 (EU). Returns None for text that is not a
+    well-formed amount (OCR garbles digits and separators: "2145.523.00"); a bad number must never break a document."""
+    x = re.sub(r"\s+", "", x.strip())
+    if not _WELL_FORMED.match(x):
+        return None
+    seps = [i for i, c in enumerate(x) if c in ".,"]
+    if not seps:
+        return float(x)
+    last = seps[-1]
+    tail = x[last + 1 :]
+    if len(tail) == 2 or (len(seps) == 1 and len(tail) != 3):  # the last separator is the decimal point
+        return float(re.sub(r"[.,]", "", x[:last]) + "." + tail)
+    return float(re.sub(r"[.,]", "", x))  # only thousands separators: 1,234 / 1.234.567
 
 
 def _to_iso(raw: str) -> str | None:
@@ -105,9 +124,17 @@ def parse_fields(text: str, vendor_names: list[str], hint: str | None = None, fu
     elif detected == "grn":
         m = re.search(r"\b(GRN[-\s]?\d+)\b", t, I) or re.search(r"(?:GRN|receipt|delivery note)\s*(?:no\.?|number|#)\s*[:\-]?\s*([A-Z0-9][A-Z0-9\-/]{2,})", t, I)
     else:
-        m = re.search(r"invoice\s*(?:no\.?|number|#)\s*[:\-]?\s*([A-Z0-9][A-Z0-9\-/]{2,})", t, I)
+        m = re.search(r"invoice[ \t]*(?:no\.?(?![A-Za-z])|number|#)[ \t]*[:\-]?\s*([A-Z0-9][A-Z0-9\-/]{2,})", t, I)
     if m:
         put("number", re.sub(r"\s+", "-", m[1]).upper(), 95)
+    elif detected not in ("po", "grn"):
+        # OCR sometimes garbles the label itself ("Tnivoice No:"). Accept "<word> No: CODE-12345" with a code-like value, flagged "check".
+        elsewhere = {"order", "purchase", "customer", "account", "delivery", "phone", "your", "tax", "vat", "ship", "bill", "reference", "contract"}  # not the invoice number
+        for near in re.finditer(r"\b([A-Za-z]{4,9})[ \t]*[Nn][Oo]\.?[ \t]*[:\-][ \t]*([A-Z]{1,5}[-/]?\d{3,}[A-Z0-9\-/]*)", t):
+            if near[1].lower() in elsewhere or re.match(r"PO[-/ ]?" + chr(92) + "d", near[2], re.I):
+                continue
+            put("number", near[2].upper(), 75)
+            break
 
     m = re.search(r"(?:invoice date|date of issue|po date|order date|received(?: date)?|delivery date|date)\s*[:\-]?\s*([0-9A-Za-z ,./-]{6,20})", t, I)
     d = _to_iso(m[1]) if m else _to_iso(t)
@@ -116,16 +143,18 @@ def parse_fields(text: str, vendor_names: list[str], hint: str | None = None, fu
 
     totals = [
         x
-        for x in re.finditer(r"total(?:\s+(?:due|amount|payable))?\s*[:\-]?\s*([$€£]|USD|EUR|GBP)?\s*([\d,]+\.\d{2})", t, I)
+        for x in re.finditer(r"(?:grand\s+total|total\s+(?:due|amount|payable|incl\.?\s*vat|gross)|amount\s+due|balance\s+due|total)\s*(?:\(?(USD|EUR|GBP)\)?)?\s*[:\-]?\s*([$€£]|USD|EUR|GBP)?\s*[^\w\s]{0,2}\s*(" + AMT + r")\s*([€£$])?", t, I)
         if not re.search(r"sub\s*$", t[max(0, x.start() - 4) : x.start()], I)
     ]
     if totals:
         last = totals[-1]
-        put("total", _num(last[2]), 90)
-        if last[1]:
-            put("currency", CUR.get(last[1].upper()) or CUR.get(last[1]), 95)
+        if _num(last[3]) is not None:
+            put("total", _num(last[3]), 90)
+            sym = last[1] or last[2] or last[4]
+            if sym:
+                put("currency", CUR.get(sym.upper()) or CUR.get(sym), 95)
     if "currency" not in fields:
-        c = re.search(r"([$€£])\s?\d", t) or re.search(r"\b(USD|EUR|GBP)\b", t)
+        c = re.search(r"([$€£])\s?\d", t) or re.search(r"\d\s?([€£$])", t) or re.search(r"\b(USD|EUR|GBP)\b", t)
         if c:
             put("currency", CUR[c[1]], 75)
 
@@ -149,11 +178,13 @@ def parse_fields(text: str, vendor_names: list[str], hint: str | None = None, fu
     checked = 0
     for raw in t.split("\n"):
         ln = raw.strip()
-        full = re.match(r"^(.{3,}?)\s+(\d+(?:\.\d+)?)\s+[$€£]?\s?([\d,]+\.\d{2})\s+[$€£]?\s?([\d,]+\.\d{2})$", ln)
+        full = re.match(r"^(.{3,}?)\s+(\d+(?:\.\d+)?)\s+[^\w\s]{0,2}\s?(" + AMT + r")\s*[^\w\s]{0,2}\s+[^\w\s]{0,2}\s?(" + AMT + r")\s*[^\w\s]{0,2}$", ln)
         if full and detected != "grn":
-            qty, unit = float(full[2]), _num(full[3])
+            qty, unit, amount = float(full[2]), _num(full[3]), _num(full[4])
+            if unit is None or amount is None:
+                continue  # a garbled number: leave this row out rather than guess
             lines.append({"description": full[1].strip(), "qty": qty, "unitPrice": unit})
-            if abs(qty * unit - _num(full[4])) < 0.02:
+            if abs(qty * unit - amount) < 0.02:
                 checked += 1
         elif detected == "grn":
             g = re.match(r"^(.{3,}?)\s+(?:\d+(?:\.\d+)?\s+)?(\d+(?:\.\d+)?)$", ln)
@@ -240,7 +271,7 @@ def _pages(data: bytes, ext: str, ocr: OcrEngine | None) -> list[dict[str, Any]]
 
 
 def read_document(data: bytes, ext: str, vendor_names: list[str], hint: str | None, ocr: OcrEngine | None,
-                  gap_filler: Callable[[str, str | None], dict[str, Any]] | None = None) -> dict[str, Any]:
+                  gap_filler: Callable[[str, str | None], dict[str, Any]] | None = None, vendor_currencies: dict[str, str] | None = None) -> dict[str, Any]:
     try:
         pages = _pages(data, ext, ocr)
     except WorkerFailed as e:
@@ -280,6 +311,9 @@ def read_document(data: bytes, ext: str, vendor_names: list[str], hint: str | No
     elif lines:
         methods["lines"] = "text_layer"
 
+    if "currency" not in fields and vendor_currencies and fields.get("supplier") in vendor_currencies:
+        # OCR often drops or garbles the currency symbol; a known supplier invoices in one currency. Shown as "check".
+        fields["currency"], conf["currency"], methods["currency"] = vendor_currencies[fields["supplier"]], 70, "supplier_default"
     # Last resort for fields the label rules could not read: ask the model, but keep only values it can point to in the text.
     llm_keys: list[str] = []
     if gap_filler and (any(k not in fields for k in GAP_KEYS) or not lines):

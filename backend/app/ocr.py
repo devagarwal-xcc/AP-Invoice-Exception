@@ -17,6 +17,48 @@ class OcrEngine(Protocol):
         """Return recognised text lines with a 0-1 score each, in reading order."""
 
 
+def rows_from_boxes(items: list[tuple[float, float, float, str, float, float]]) -> list[tuple[str, float]]:
+    """Rebuild reading lines from text boxes. OCR returns every cell of a table as its own box; a human reads "Packing tape
+    240 3.10 744.00" as one row. Boxes whose centres sit on the same visual row become one line, left to right.
+    items: (x_left, y_centre, height, text, score, angle_radians_of_the_box_top_edge). A skewed scan is rotated back first."""
+    import math
+
+    items = [i for i in items if i[3].strip()]
+    if not items:
+        return []
+    wide = sorted(i[5] for i in items if i[2] > 0)
+    tilt = wide[len(wide) // 2] if wide else 0.0  # the page's skew: the typical angle of the boxes' top edges
+    c, s = math.cos(-tilt), math.sin(-tilt)
+    rot = [(x * c - y * s, x * s + y * c, h, text, score) for x, y, h, text, score, _ in items]
+    rot.sort(key=lambda i: i[1])
+    hs = sorted(i[2] for i in rot)
+    med = hs[len(hs) // 2] or 1.0
+    rows: list[list] = []
+    cur_y = 0.0
+    for it in rot:
+        if rows and abs(it[1] - cur_y) <= 0.6 * med:
+            rows[-1].append(it)
+        else:
+            rows.append([it])
+        cur_y = sum(i[1] for i in rows[-1]) / len(rows[-1])
+    return [("   ".join(i[3].strip() for i in sorted(r, key=lambda i: i[0])), min(i[4] for i in r)) for r in rows]
+
+
+def _stretch_contrast(png: bytes) -> bytes:
+    """Grayscale + contrast stretch. Measured on synthetic scans (tools/ocr_eval.py) it was the one preprocessing step that
+    helped both rough and clean scans; upscaling and denoising helped rough scans but hurt clean ones, so they are not used."""
+    import io
+
+    from PIL import Image, ImageOps
+
+    try:
+        out = io.BytesIO()
+        ImageOps.autocontrast(Image.open(io.BytesIO(png)).convert("L"), cutoff=1).save(out, "PNG")
+        return out.getvalue()
+    except Exception:  # never let preprocessing be the reason a page is lost
+        return png
+
+
 class RapidOcrEngine:
     def __init__(self) -> None:
         try:
@@ -26,8 +68,15 @@ class RapidOcrEngine:
         self._engine = RapidOCR()
 
     def read(self, image_png: bytes) -> list[tuple[str, float]]:
-        result, _ = self._engine(image_png)
-        return [(str(text), float(score)) for _box, text, score in (result or [])]
+        import math
+
+        result, _ = self._engine(_stretch_contrast(image_png))
+        items = []
+        for box, text, score in result or []:
+            xs, ys = [p[0] for p in box], [p[1] for p in box]
+            angle = math.atan2(box[1][1] - box[0][1], box[1][0] - box[0][0])
+            items.append((min(xs), sum(ys) / len(ys), max(ys) - min(ys), str(text), float(score), angle))
+        return rows_from_boxes(items)
 
 
 class OcrTimeout(Exception):

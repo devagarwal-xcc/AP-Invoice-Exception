@@ -79,12 +79,14 @@ async def upload_document(
     if dup and dup.extraction and not hint:  # identical file already read: reuse (OCR is slow)
         extraction, page_count = dup.extraction, dup.page_count
     else:
-        vendors = [v["name"] for v in get_ws(db).data["vendors"].values()]
+        vendor_rows = store.vendors(db)
+        vendors = [v["name"] for v in vendor_rows]
+        currencies = {v["name"]: v["currency"] for v in vendor_rows}
         def gap(text: str, dtype: str | None) -> dict:
             with SessionLocal() as llm_db:  # its own session: this runs in a worker thread
                 return suggest_fields(llm_db, text, dtype, f"upload:{name}", _to_iso)
 
-        extraction = await run_in_threadpool(read_document, data, ext, vendors, hint, get_ocr_engine(), gap)
+        extraction = await run_in_threadpool(read_document, data, ext, vendors, hint, get_ocr_engine(), gap, currencies)
         page_count = len(extraction.get("pages", [])) or (1 if ext != "pdf" else 0)
 
     doc = Document(name=name, mime=MIME[ext], size=len(data), sha256=sha, uploaded_by=user.name, page_count=page_count, extraction=extraction)

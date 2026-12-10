@@ -62,6 +62,7 @@ All requests accept an `Idempotency-Key` header (section 10). Every response car
 
 - Deterministic rules own every number and decision; the model only suggests, and only values found in the document text are accepted (always flagged "check").
 - Matching uses floats with tolerances as the prototype did, not `Decimal` (section 5.3 asks for `Decimal`). This keeps byte-for-byte parity with the prototype's behaviour (tested against golden data from the TypeScript code); amounts are rounded to cents at the same points. Moving to `Decimal` is a contained change in `domain/engine.py` (and `fmt.py`) but would change results by fractions of a cent in some cases, so it should be a decision, not a side effect.
+- OCR quality was measured on synthetic degraded documents (`tools/ocr_eval.py`), which found and fixed real parser bugs; accuracy on real supplier documents remains unmeasured (section 12.2 asks for a sample corpus and section 13 for a decision on languages: only English labels are recognised).
 - Exact duplicate files are detected by SHA-256 and the OCR result is reused; duplicate invoice numbers are warned at confirmation.
 
 ## Section 10: security and human controls
